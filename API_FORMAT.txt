@@ -1,0 +1,991 @@
+================================================================================
+                         ROJMEL BACKEND - COMPLETE API FORMAT
+================================================================================
+Base URL: http://localhost:5000/api
+Headers : Content-Type: application/json (or multipart/form-data)
+
+Features:
+- IDs (_id) are clean auto-incrementing numbers (1, 2, 3...)
+- Data sorting: Descending order by default (Latest / Last posted data shows first)
+- Date Format: All date fields (date, createdAt, updatedAt) across all APIs are returned in "dd-mm-yyyy hh:mm AM/PM" format (e.g. "14-11-2026 05:30 PM"). Incoming dates accept "DD/MM/YYYY hh:mm AM/PM", "DD-MM-YYYY", "YYYY-MM-DD", etc.
+- Flexible Frontend Support: Accepts dates in any format, category by ID or name, string amounts, and note/notes aliases
+- Clean category populated format: only `_id` and `name` are returned
+- Dynamic Pagination with standard "pagination" object structure
+- Authentication: Secure password hashing (bcryptjs) & JWT Token set via secure HttpOnly Cookie (no token in response body) or Bearer header
+- Upload Payload Limit: Up to 50MB (supports high-resolution profile photos, Base64 strings, and file uploads without "request entity too large" error)
+
+--------------------------------------------------------------------------------
+ROOT & API OVERVIEW (GET / or GET /api)
+--------------------------------------------------------------------------------
+Endpoint : GET /api  or  GET /
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "Rojmel Backend API is running successfully",
+  "authApis": {
+    "register": "/api/auth/register",
+    "login": "/api/auth/login",
+    "logout": "/api/auth/logout",
+    "forgotPassword": "/api/auth/forgot-password",
+    "resetPassword": "/api/auth/reset-password/:token",
+    "changePassword": "/api/auth/change-password",
+    "getProfile": "/api/admin/profile",
+    "updateProfile": "/api/admin/profile"
+  },
+  "userRoutes": {
+    "categories": "/api/categories",
+    "incomes": "/api/incomes",
+    "expenses": "/api/expenses",
+    "incomeStats": "/api/incomes/stats/summary",
+    "expenseStats": "/api/expenses/stats/summary"
+  }
+}
+
+--------------------------------------------------------------------------------
+PAGINATION FORMAT (Present in all list APIs)
+--------------------------------------------------------------------------------
+{
+  "pagination": {
+    "total_items": 2,
+    "total_page": 1,
+    "current_page": 1,
+    "item_per_page": 20,
+    "has_more": false
+  }
+}
+
+Query Parameters for Pagination:
+  - page          : page number (optional, default: 1)
+  - item_per_page : items per page (optional, default: 20)  [alias: limit]
+  - sortBy        : field name (optional, default: "_id")
+  - order         : "desc" or "asc" (optional, default: "desc")
+
+
+================================================================================
+1. AUTHENTICATION APIs (/api/auth)
+================================================================================
+
+[1.1] REGISTER USER / SHOP OWNER
+Endpoint : POST /api/auth/register
+Headers  : Content-Type: application/json (or multipart/form-data)
+
+Request Body Fields:
+  - ownerName       : string  (required)  -> Full name of owner (minimum 2 characters)
+  - email           : string  (required)  -> Valid email address format (must be unique)
+  - mobile          : string  (required)  -> Exactly 10 digits number (must be unique)
+  - password        : string  (required)  -> Password (minimum 6 characters)
+  - confirmPassword : string  (required)  -> Must match password exactly
+  - shopName        : string  (optional)  -> Name of the shop / store
+  - businessType    : string  (optional)  -> Type of business (e.g., "Grocery", "Kirana")
+  - city            : string  (optional)  -> City / Location
+
+Validation Rules & Error Messages:
+  - Mobile not 10 digits        -> 400 "Mobile number must be exactly 10 digits"
+  - Passwords mismatch          -> 400 "Password and Confirm Password do not match"
+  - Password < 6 chars          -> 400 "Password must be at least 6 characters long"
+  - Invalid email               -> 400 "Please provide a valid email address"
+  - Owner name < 2 chars        -> 400 "Owner name must be at least 2 characters long"
+  - Duplicate email             -> 409 "User already exists with this email address"
+  - Duplicate mobile            -> 409 "User already exists with this mobile number"
+
+Request Body Example:
+{
+  "ownerName": "Yash Ranpura",
+  "email": "yash@gmail.com",
+  "mobile": "9876543210",
+  "password": "Strong@123",
+  "confirmPassword": "Strong@123",
+  "shopName": "Yash General Store",
+  "businessType": "Grocery",
+  "city": "Ahmedabad"
+}
+
+Success Response (201 Created):
+{
+  "success": true,
+  "message": "User registered successfully",
+  "data": {
+    "_id": 1,
+    "ownerName": "Yash Ranpura",
+    "email": "yash@gmail.com",
+    "mobile": "9876543210",
+    "shopName": "Yash General Store",
+    "businessType": "Grocery",
+    "city": "Ahmedabad",
+    "role": "owner",
+    "createdAt": "14-11-2026 02:07 PM"
+  }
+}
+* Cookie Header: Set-Cookie: token=<JWT_TOKEN>; HttpOnly; Path=/; SameSite=Lax (Token is stored in secure HttpOnly cookie, not shown in response body preview)
+
+
+[1.2] USER LOGIN
+Endpoint : POST /api/auth/login
+Headers  : Content-Type: application/json (or multipart/form-data)
+
+Request Body Fields:
+  - email    : string  (required)  -> Registered email
+  - password : string  (required)  -> Account password
+
+Request Body Example:
+{
+  "email": "yash@gmail.com",
+  "password": "Strong@123"
+}
+
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "Login successful",
+  "data": {
+    "_id": 1,
+    "ownerName": "Yash Ranpura",
+    "email": "yash@gmail.com",
+    "mobile": "9876543210",
+    "shopName": "Yash General Store",
+    "businessType": "Grocery",
+    "city": "Ahmedabad",
+    "role": "owner",
+    "createdAt": "14-11-2026 02:07 PM"
+  }
+}
+* Note: Token is NOT shown in JSON preview / response body for security.
+* Cookie Header: Set-Cookie: token=<JWT_TOKEN>; HttpOnly; Path=/; Max-Age=2592000; SameSite=Lax
+  (Token automatically stores in browser Cookie Storage under HttpOnly flag)
+* Frontend Note:
+  - If using Axios: Set `axios.defaults.withCredentials = true;` (or `{ withCredentials: true }`)
+  - If using Fetch: Include `{ credentials: 'include' }` in your fetch options
+  This allows browser to automatically save the cookie into Cookie Storage and send it with future requests.
+
+
+[1.3] USER LOGOUT (PROTECTED)
+Endpoint : POST /api/auth/logout
+Headers  : Cookie: token=<jwt> (automatic via Postman/Browser) or Authorization: Bearer <jwt>
+
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "Logged out successfully"
+}
+* Cookie Header: Clears 'token' cookie (Expires=1970, Max-Age=0) and revokes the token.
+
+Unauthorized Response (401 Unauthorized - when already logged out or no cookie):
+{
+  "success": false,
+  "message": "Authentication required"
+}
+* Protection Note: After logout, all APIs (/api/incomes, /api/expenses, /api/categories, /api/admin/profile) return 401 "Authentication required" until logging in again.
+
+
+[1.4] FORGOT PASSWORD (SEND RESET EMAIL)
+Endpoint : POST /api/auth/forgot-password
+Headers  : Content-Type: application/json (or multipart/form-data)
+
+Request Body Fields:
+  - email : string  (required)  -> Registered account email
+
+Request Body Example:
+{
+  "email": "yash@gmail.com"
+}
+
+Email Sent:
+  - From    : "Rojmel" <support@rojmel.app>
+  - Subject : "Rojmel - Password Reset Request"
+  - Body    : Personalized HTML with "Hello Yash Ranpura", branded design,
+              "Reset My Password" button, and 15-minute expiry notice.
+
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "Password reset link sent to your email (yash@gmail.com) successfully",
+  "resetToken": "79a7b19121201e9913b980252f58721c8c5f5ce51da544adb0eeae46b7cca0a8",
+  "resetUrl": "http://localhost:5173/reset-password/79a7b19121201e9913b980252f58721c8c5f5ce51da544adb0eeae46b7cca0a8"
+}
+* Note: Real email delivery uses Nodemailer SMTP configured in .env (SMTP_EMAIL & SMTP_PASSWORD).
+
+
+[1.5] RESET PASSWORD (USING TOKEN FROM EMAIL)
+Endpoint : POST /api/auth/reset-password/:token
+Headers  : Content-Type: application/json (or multipart/form-data)
+
+Request Body Fields:
+  - newPassword     : string  (required)  -> New password (minimum 6 characters)
+  - confirmPassword : string  (required)  -> Must match newPassword exactly
+
+Request Body Example:
+{
+  "newPassword": "NewPass@123",
+  "confirmPassword": "NewPass@123"
+}
+
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "Password has been reset successfully",
+  "data": {
+    "_id": 1,
+    "ownerName": "Yash Ranpura",
+    "email": "yash@gmail.com",
+    "mobile": "9876543210",
+    "shopName": "Yash General Store",
+    "businessType": "Grocery",
+    "city": "Ahmedabad",
+    "role": "owner"
+  }
+}
+* Cookie Header: Sets fresh secure HttpOnly cookie
+
+
+[1.6] CHANGE PASSWORD (PROTECTED - LOGGED IN USERS)
+Endpoint : PATCH /api/auth/change-password  (or POST /api/auth/change-password)
+           (also supported at PATCH /api/admin/change-password)
+Headers  : Authorization: Bearer <YOUR_JWT_TOKEN> (or automatically via Cookie)
+           Content-Type: application/json
+
+Request Body Fields:
+  - currentPassword : string  (required)  -> Current account password
+  - newPassword     : string  (required)  -> New password (minimum 8 characters)
+  - confirmPassword : string  (required)  -> Must match newPassword exactly
+
+Validation Rules & Error Messages:
+  - New password < 8 chars   -> 400 "Password must be at least 8 characters long"
+  - Passwords mismatch       -> 400 "New password and confirm password do not match"
+  - Wrong current password   -> 400 "Current password is incorrect"
+  - Not authenticated        -> 401 "Authentication required"
+
+Request Body Example:
+{
+  "currentPassword": "OldPassword@123",
+  "newPassword": "NewPassword@123",
+  "confirmPassword": "NewPassword@123"
+}
+
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "Password changed successfully"
+}
+
+Error Responses (400 Bad Request):
+{
+  "success": false,
+  "message": "Password must be at least 8 characters long"
+}
+or
+{
+  "success": false,
+  "message": "New password and confirm password do not match"
+}
+or
+{
+  "success": false,
+  "message": "Current password is incorrect"
+}
+
+
+[1.7] GET CURRENT USER PROFILE (PROTECTED)
+Endpoint : GET /api/auth/me
+Headers  : Authorization: Bearer <YOUR_JWT_TOKEN> (or automatically via Cookie)
+
+Success Response (200 OK):
+{
+  "success": true,
+  "data": {
+    "_id": 1,
+    "ownerName": "Yash Ranpura",
+    "email": "yash@gmail.com",
+    "mobile": "9876543210",
+    "shopName": "Yash General Store",
+    "businessType": "Grocery",
+    "city": "Ahmedabad",
+    "role": "owner",
+    "createdAt": "14-11-2026 02:07 PM",
+    "updatedAt": "14-11-2026 02:07 PM"
+  }
+}
+
+
+================================================================================
+2. ADMIN PROFILE APIs (/api/admin)
+================================================================================
+
+[2.1] GET ADMIN PROFILE (PROTECTED)
+Endpoint : GET /api/admin/profile
+Headers  : Authorization: Bearer <token> (or automatic via Cookie)
+
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "Profile fetched successfully",
+  "data": {
+    "_id": 3,
+    "ownerName": "yash ranpura",
+    "name": "yash ranpura",
+    "email": "yashranpura3@gmail.com",
+    "mobile": "9737126164",
+    "shopName": "yash general store",
+    "businessType": "Grocery",
+    "city": "ahmedabad",
+    "address": "Shop No. 12, Yash Complex, Near Cross Road, Ahmedabad - 380015",
+    "role": "owner",
+    "profileImage": "http://localhost:5000/uploads/profiles/profile-3-1731584420000.jpg",
+    "createdAt": "14-11-2026 03:03 PM",
+    "updatedAt": "14-11-2026 03:03 PM"
+  }
+}
+
+Unauthorized Response (401 Unauthorized - when cookie removed or missing):
+{
+  "success": false,
+  "message": "Authentication required"
+}
+
+
+[2.2] UPDATE ADMIN PROFILE (PROTECTED)
+Endpoint : PATCH /api/admin/profile  (or PUT /api/admin/profile)
+Headers  : Authorization: Bearer <token> (or automatic via Cookie)
+           Content-Type: application/json or multipart/form-data
+
+Request Body Fields:
+  - name         : string (optional) -> Full name (minimum 2 characters)
+  - ownerName    : string (optional) -> Shop owner name
+  - mobile       : string (optional) -> Exactly 10 digits number
+  - email        : string (optional) -> Valid email address (must be unique)
+  - profileImage : string (optional) -> Image URL or null to clear (or file upload)
+  - shopName     : string (optional) -> Shop name
+  - businessType : string (optional) -> Business type
+  - city         : string (optional) -> City name
+  - address      : string (optional) -> Full address
+
+Request Body Example:
+{
+  "name": "yash ranpura",
+  "mobile": "9737126164",
+  "profileImage": "https://example.com/profile.jpg"
+}
+
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "Profile updated successfully",
+  "data": {
+    "_id": 3,
+    "ownerName": "yash ranpura",
+    "name": "yash ranpura",
+    "email": "yashranpura3@gmail.com",
+    "mobile": "9737126164",
+    "shopName": "yash general store",
+    "businessType": "Grocery",
+    "city": "ahmedabad",
+    "address": "Shop No. 12, Yash Complex, Near Cross Road, Ahmedabad - 380015",
+    "role": "owner",
+    "profileImage": "http://localhost:5000/uploads/profiles/profile-3-1731584420000.jpg",
+    "createdAt": "14-11-2026 03:03 PM",
+    "updatedAt": "14-11-2026 04:33 PM"
+  }
+}
+
+Unauthorized Response (401 Unauthorized - when cookie removed or missing):
+{
+  "success": false,
+  "message": "Authentication required"
+}
+
+
+================================================================================
+3. CATEGORY APIs (/api/categories)
+================================================================================
+
+[3.1] GET ALL CATEGORIES
+Endpoint : GET /api/categories
+Query Parameters (Optional):
+  - page          : number  (optional, default: 1)
+  - item_per_page : number  (optional, default: 20)
+  - type          : string  (optional) -> "income" or "expense"
+  - search        : string  (optional) -> search in category name
+  - isActive      : boolean (optional) -> true or false
+  - sortBy        : string  (optional, default: "_id")
+  - order         : string  (optional, default: "desc")
+
+Example URL:
+  http://localhost:5000/api/categories?type=income&page=1&item_per_page=20
+
+Success Response (200 OK):
+{
+  "success": true,
+  "pagination": {
+    "total_items": 2,
+    "total_page": 1,
+    "current_page": 1,
+    "item_per_page": 20,
+    "has_more": false
+  },
+  "data": [
+    {
+      "_id": 2,
+      "name": "Extra income",
+      "type": "income",
+      "description": "Freelance work and bonuses",
+      "isActive": true,
+      "createdAt": "14-11-2026 01:37 PM",
+      "updatedAt": "14-11-2026 01:37 PM"
+    },
+    {
+      "_id": 1,
+      "name": "Salary",
+      "type": "income",
+      "description": "Monthly job salary",
+      "isActive": true,
+      "createdAt": "14-11-2026 01:37 PM",
+      "updatedAt": "14-11-2026 01:37 PM"
+    }
+  ]
+}
+
+
+[3.2] GET SINGLE CATEGORY BY ID
+Endpoint : GET /api/categories/:id   (e.g., /api/categories/1)
+
+Success Response (200 OK):
+{
+  "success": true,
+  "data": {
+    "_id": 1,
+    "name": "Salary",
+    "type": "income",
+    "description": "Monthly job salary",
+    "isActive": true,
+    "createdAt": "14-11-2026 01:37 PM",
+    "updatedAt": "14-11-2026 01:37 PM"
+  }
+}
+
+
+[3.3] CREATE NEW CATEGORY
+Endpoint : POST /api/categories
+Headers  : Content-Type: application/json (or multipart/form-data)
+
+Request Body Fields:
+  - name        : string  (required)  -> Category name (e.g., "Salary", "Food", "Petrol")
+  - type        : string  (optional)  -> "income" or "expense" (default: "income")
+  - description : string  (optional)  -> Description / note
+  - isActive    : boolean (optional)  -> Status (default: true)
+
+Request Body Example:
+{
+  "name": "Food",
+  "type": "expense",
+  "description": "Daily food & groceries",
+  "isActive": true
+}
+
+Success Response (201 Created):
+{
+  "success": true,
+  "message": "Category created successfully",
+  "data": {
+    "_id": 3,
+    "name": "Food",
+    "type": "expense",
+    "description": "Daily food & groceries",
+    "isActive": true,
+    "createdAt": "14-11-2026 01:50 PM",
+    "updatedAt": "14-11-2026 01:50 PM"
+  }
+}
+
+
+[3.4] UPDATE CATEGORY (PATCH)
+Endpoint : PATCH /api/categories/:id   (e.g., /api/categories/1)
+Headers  : Content-Type: application/json (or multipart/form-data)
+
+Request Body Fields (All optional):
+  - name        : string  (optional)  -> Updated name
+  - type        : string  (optional)  -> "income" or "expense"
+  - description : string  (optional)  -> Updated description
+  - isActive    : boolean (optional)  -> Updated status
+
+Request Body Example:
+{
+  "name": "Primary Job Salary",
+  "description": "Updated job salary note"
+}
+
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "Category updated successfully",
+  "data": {
+    "_id": 1,
+    "name": "Primary Job Salary",
+    "type": "income",
+    "description": "Updated job salary note",
+    "isActive": true,
+    "updatedAt": "14-11-2026 02:15 PM"
+  }
+}
+
+
+[3.5] DELETE CATEGORY
+Endpoint : DELETE /api/categories/:id   (e.g., /api/categories/3)
+
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "Category deleted successfully",
+  "data": {
+    "id": 3
+  }
+}
+
+
+================================================================================
+4. INCOME APIs (/api/incomes)
+================================================================================
+
+[4.1] GET ALL INCOME ENTRIES (WITH FILTERS & PAGINATION)
+Endpoint : GET /api/incomes
+Query Parameters (Optional):
+  - page          : number  (optional, default: 1)
+  - item_per_page : number  (optional, default: 20)  [alias: limit]
+  - startDate     : string  (optional) -> "YYYY-MM-DD"
+  - endDate       : string  (optional) -> "YYYY-MM-DD"
+  - category      : number  (optional) -> Category ID, e.g. 1
+  - paymentMode   : string  (optional) -> "Cash", "Bank Transfer", "UPI", "Cheque", "Other"
+  - search        : string  (optional) -> Search keyword in title or notes
+  - sortBy        : string  (optional, default: "_id")
+  - order         : string  (optional, default: "desc")
+
+Example URL:
+  http://localhost:5000/api/incomes?page=1&item_per_page=20
+
+Success Response (200 OK):
+{
+  "success": true,
+  "totalIncome": 65000,
+  "pagination": {
+    "total_items": 2,
+    "total_page": 1,
+    "current_page": 1,
+    "item_per_page": 20,
+    "has_more": false
+  },
+  "data": [
+    {
+      "_id": 2,
+      "title": "Website Freelance Project",
+      "amount": 15000,
+      "category": {
+        "_id": 2,
+        "name": "Extra income"
+      },
+      "date": "14-11-2026 05:30 AM",
+      "paymentMode": "UPI",
+      "notes": "Client payment via Google Pay",
+      "createdAt": "14-11-2026 01:37 PM",
+      "updatedAt": "14-11-2026 01:37 PM"
+    },
+    {
+      "_id": 1,
+      "title": "November Salary",
+      "amount": 50000,
+      "category": {
+        "_id": 1,
+        "name": "Salary"
+      },
+      "date": "14-11-2026 05:30 AM",
+      "paymentMode": "Bank Transfer",
+      "notes": "Credited directly to bank account",
+      "createdAt": "14-11-2026 01:37 PM",
+      "updatedAt": "14-11-2026 01:37 PM"
+    }
+  ]
+}
+
+
+[4.2] GET INCOME SUMMARY & CATEGORY STATS
+Endpoint : GET /api/incomes/stats/summary
+Query Parameters (Optional):
+  - startDate : string (optional) -> "YYYY-MM-DD"
+  - endDate   : string (optional) -> "YYYY-MM-DD"
+
+Success Response (200 OK):
+{
+  "success": true,
+  "totalIncome": 65000,
+  "byCategory": [
+    {
+      "_id": 1,
+      "categoryName": "Salary",
+      "totalAmount": 50000,
+      "count": 1
+    },
+    {
+      "_id": 2,
+      "categoryName": "Extra income",
+      "totalAmount": 15000,
+      "count": 1
+    }
+  ]
+}
+
+
+[4.3] GET SINGLE INCOME BY ID
+Endpoint : GET /api/incomes/:id   (e.g., /api/incomes/1)
+
+Success Response (200 OK):
+{
+  "success": true,
+  "data": {
+    "_id": 1,
+    "title": "November Salary",
+    "amount": 50000,
+    "category": {
+      "_id": 1,
+      "name": "Salary"
+    },
+    "date": "14-11-2026 05:30 AM",
+    "paymentMode": "Bank Transfer",
+    "notes": "Credited directly to bank account",
+    "createdAt": "14-11-2026 01:37 PM",
+    "updatedAt": "14-11-2026 01:37 PM"
+  }
+}
+
+
+[4.4] CREATE NEW INCOME ENTRY
+Endpoint : POST /api/incomes
+Headers  : Content-Type: application/json (or multipart/form-data)
+
+Request Body Fields:
+  - amount      : number  (required)  -> Income amount (e.g., 50000)
+  - category    : number  (required)  -> Category numeric ID (e.g., 1 or 2)
+  - date        : string  (required)  -> Date string "YYYY-MM-DD" (default: current date)
+  - title       : string  (optional)  -> Title / summary (e.g., "November Salary")
+  - paymentMode : string  (optional)  -> "Cash" | "Bank Transfer" | "UPI" | "Cheque" | "Other" (default: "Cash")
+  - notes       : string  (optional)  -> Detailed remarks / notes
+
+Request Body Example:
+{
+  "amount": 50000,
+  "category": 1,
+  "date": "2026-11-14",
+  "title": "November Salary",
+  "paymentMode": "Bank Transfer",
+  "notes": "Credited directly to bank account"
+}
+
+Success Response (201 Created):
+{
+  "success": true,
+  "message": "Income entry recorded successfully",
+  "data": {
+    "_id": 3,
+    "title": "November Salary",
+    "amount": 50000,
+    "category": {
+      "_id": 1,
+      "name": "Salary"
+    },
+    "date": "14-11-2026 05:30 AM",
+    "paymentMode": "Bank Transfer",
+    "notes": "Credited directly to bank account",
+    "createdAt": "14-11-2026 02:20 PM",
+    "updatedAt": "14-11-2026 02:20 PM"
+  }
+}
+
+
+[4.5] UPDATE INCOME ENTRY (PATCH)
+Endpoint : PATCH /api/incomes/:id   (e.g., /api/incomes/1)
+Headers  : Content-Type: application/json (or multipart/form-data)
+
+Request Body Fields (All optional):
+  - amount      : number  (optional)  -> Updated amount
+  - category    : number  (optional)  -> Updated Category ID
+  - date        : string  (optional)  -> Updated date "YYYY-MM-DD"
+  - title       : string  (optional)  -> Updated title
+  - paymentMode : string  (optional)  -> Updated payment mode
+  - notes       : string  (optional)  -> Updated remarks
+
+Request Body Example:
+{
+  "amount": 52000,
+  "notes": "Updated with Diwali bonus"
+}
+
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "Income entry updated successfully",
+  "data": {
+    "_id": 1,
+    "title": "November Salary",
+    "amount": 52000,
+    "category": {
+      "_id": 1,
+      "name": "Salary"
+    },
+    "date": "14-11-2026 05:30 AM",
+    "paymentMode": "Bank Transfer",
+    "notes": "Updated with Diwali bonus",
+    "updatedAt": "14-11-2026 02:25 PM"
+  }
+}
+
+
+[4.6] DELETE INCOME ENTRY
+Endpoint : DELETE /api/incomes/:id   (e.g., /api/incomes/1)
+
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "Income entry deleted successfully",
+  "data": {
+    "id": 1
+  }
+}
+
+
+================================================================================
+5. EXPENSE APIs (/api/expenses)
+================================================================================
+
+[5.1] GET ALL EXPENSE ENTRIES (WITH FILTERS & PAGINATION)
+Endpoint : GET /api/expenses
+Query Parameters (Optional):
+  - page          : number  (optional, default: 1)
+  - item_per_page : number  (optional, default: 20)  [alias: limit]
+  - startDate     : string  (optional) -> "YYYY-MM-DD"
+  - endDate       : string  (optional) -> "YYYY-MM-DD"
+  - category      : number  (optional) -> Category ID, e.g. 4
+  - paymentMode   : string  (optional) -> "Cash", "Bank Transfer", "UPI", "Cheque", "Other"
+  - search        : string  (optional) -> Search keyword in title or notes
+  - sortBy        : string  (optional, default: "_id")
+  - order         : string  (optional, default: "desc")
+
+Example URL:
+  http://localhost:5000/api/expenses?page=1&item_per_page=20
+
+Success Response (200 OK):
+{
+  "success": true,
+  "totalExpenses": 2300,
+  "dailyAverage": 76.67,
+  "pagination": {
+    "total_items": 2,
+    "total_page": 1,
+    "current_page": 1,
+    "item_per_page": 20,
+    "has_more": false
+  },
+  "data": [
+    {
+      "_id": 2,
+      "title": "Dinner at Restaurant",
+      "amount": 1450,
+      "category": {
+        "_id": 4,
+        "name": "Food"
+      },
+      "date": "14-11-2026 05:30 AM",
+      "paymentMode": "Cash",
+      "notes": "Dinner with family",
+      "createdAt": "14-11-2026 01:55 PM",
+      "updatedAt": "14-11-2026 01:55 PM"
+    },
+    {
+      "_id": 1,
+      "title": "Grocery shopping",
+      "amount": 850,
+      "category": {
+        "_id": 4,
+        "name": "Food"
+      },
+      "date": "14-11-2026 05:30 AM",
+      "paymentMode": "UPI",
+      "notes": "Vegetables and dairy items",
+      "createdAt": "14-11-2026 01:50 PM",
+      "updatedAt": "14-11-2026 01:50 PM"
+    }
+  ]
+}
+
+
+[5.2] GET EXPENSE SUMMARY & CATEGORY STATS
+Endpoint : GET /api/expenses/stats/summary
+Query Parameters (Optional):
+  - startDate : string (optional) -> "YYYY-MM-DD"
+  - endDate   : string (optional) -> "YYYY-MM-DD"
+
+Success Response (200 OK):
+{
+  "success": true,
+  "totalExpenses": 2300,
+  "dailyAverage": 76.67,
+  "byCategory": [
+    {
+      "_id": 4,
+      "categoryName": "Food",
+      "totalAmount": 2300,
+      "count": 2
+    }
+  ]
+}
+
+
+[5.3] GET SINGLE EXPENSE BY ID
+Endpoint : GET /api/expenses/:id   (e.g., /api/expenses/1)
+
+Success Response (200 OK):
+{
+  "success": true,
+  "data": {
+    "_id": 1,
+    "title": "Grocery shopping",
+    "amount": 850,
+    "category": {
+      "_id": 4,
+      "name": "Food"
+    },
+    "date": "14-11-2026 05:30 AM",
+    "paymentMode": "UPI",
+    "notes": "Vegetables and dairy items",
+    "createdAt": "14-11-2026 01:50 PM",
+    "updatedAt": "14-11-2026 01:50 PM"
+  }
+}
+
+
+[5.4] CREATE NEW EXPENSE ENTRY
+Endpoint : POST /api/expenses
+Headers  : Content-Type: application/json (or multipart/form-data)
+
+Request Body Fields:
+  - amount      : number  (required)  -> Expense amount (e.g., 850)
+  - category    : number  (required)  -> Category numeric ID (e.g., 4)
+  - date        : string  (required)  -> Date string "YYYY-MM-DD" (default: current date)
+  - title       : string  (optional)  -> Title / summary (e.g., "Grocery shopping")
+  - paymentMode : string  (optional)  -> "Cash" | "Bank Transfer" | "UPI" | "Cheque" | "Other" (default: "Cash")
+  - notes       : string  (optional)  -> Note / remark (accepts `notes` or `note`)
+
+Request Body Example:
+{
+  "amount": 850,
+  "category": 4,
+  "date": "2026-11-14",
+  "notes": "Vegetables and milk",
+  "paymentMode": "UPI"
+}
+
+Success Response (201 Created):
+{
+  "success": true,
+  "message": "Expense entry recorded successfully",
+  "data": {
+    "_id": 3,
+    "title": "",
+    "amount": 850,
+    "category": {
+      "_id": 4,
+      "name": "Food"
+    },
+    "date": "14-11-2026 05:30 AM",
+    "paymentMode": "UPI",
+    "notes": "Vegetables and milk",
+    "createdAt": "14-11-2026 01:50 PM",
+    "updatedAt": "14-11-2026 01:50 PM"
+  }
+}
+
+
+[5.5] UPDATE EXPENSE ENTRY (PATCH)
+Endpoint : PATCH /api/expenses/:id   (e.g., /api/expenses/1)
+Headers  : Content-Type: application/json (or multipart/form-data)
+
+Request Body Fields (All optional):
+  - amount      : number  (optional)  -> Updated amount
+  - category    : number  (optional)  -> Updated Category ID
+  - date        : string  (optional)  -> Updated date "YYYY-MM-DD"
+  - title       : string  (optional)  -> Updated title
+  - paymentMode : string  (optional)  -> Updated payment mode
+  - notes       : string  (optional)  -> Updated remarks (accepts `notes` or `note`)
+
+Request Body Example:
+{
+  "amount": 900,
+  "notes": "Updated grocery expense"
+}
+
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "Expense entry updated successfully",
+  "data": {
+    "_id": 1,
+    "amount": 900,
+    "notes": "Updated grocery expense",
+    "category": {
+      "_id": 4,
+      "name": "Food"
+    },
+    "updatedAt": "14-11-2026 02:28 PM"
+  }
+}
+
+
+[5.6] DELETE EXPENSE ENTRY
+Endpoint : DELETE /api/expenses/:id   (e.g., /api/expenses/1)
+
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "Expense entry deleted successfully",
+  "data": {
+    "id": 1
+  }
+}
+
+
+================================================================================
+6. ERROR RESPONSES
+================================================================================
+
+[6.1] ROUTE NOT FOUND (404 Not Found)
+When an invalid or unknown URL is requested:
+Status: 404
+{
+  "success": false,
+  "message": "route not found"
+}
+
+[6.2] VALIDATION / BAD REQUEST ERROR (400 Bad Request)
+When required fields are missing or invalid:
+Status: 400
+{
+  "success": false,
+  "message": "Detailed validation error message"
+}
+
+[6.3] CONFLICT ERROR (409 Conflict)
+When a duplicate record exists (e.g., existing email, mobile, or category):
+Status: 409
+{
+  "success": false,
+  "message": "User already exists with this email address"
+}
+
+[6.4] UNAUTHORIZED ERROR (401 Unauthorized)
+When cookie token is missing/removed or invalid:
+Status: 401
+{
+  "success": false,
+  "message": "Authentication required"
+}
+Or when login credentials are invalid:
+{
+  "success": false,
+  "message": "Invalid email or password"
+}
+================================================================================

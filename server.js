@@ -1,0 +1,126 @@
+const path = require('path');
+const express = require('express');
+const dotenv = require('dotenv');
+const cors = require('cors');
+const morgan = require('morgan');
+const multer = require('multer');
+const cookieParser = require('cookie-parser');
+const connectDB = require('./config/db');
+const categoryRoutes = require('./routes/categoryRoutes');
+const incomeRoutes = require('./routes/incomeRoutes');
+const expenseRoutes = require('./routes/expenseRoutes');
+const authRoutes = require('./routes/authRoutes');
+const adminRoutes = require('./routes/adminRoutes');
+const { notFound, errorHandler } = require('./middleware/errorHandler');
+const { formatDatesRecursively } = require('./utils/dateHelper');
+
+// Load environment variables
+dotenv.config();
+
+// Connect to Database
+connectDB();
+
+const app = express();
+const upload = multer({
+  limits: {
+    fileSize: 50 * 1024 * 1024, // 50MB file size limit
+    fieldSize: 50 * 1024 * 1024, // 50MB field size limit (for large base64 or form fields)
+  },
+});
+
+// Middlewares
+const allowedOrigins = [
+  'http://localhost:5173',
+  'http://localhost:5174',
+  'http://127.0.0.1:5173',
+  'http://127.0.0.1:5174',
+];
+
+app.use(
+  cors({
+    origin: function (origin, callback) {
+      // Allow requests with no origin (Postman, mobile, curl) or localhost ports
+      if (
+        !origin ||
+        allowedOrigins.includes(origin) ||
+        origin.startsWith('http://localhost:') ||
+        origin.startsWith('http://127.0.0.1:')
+      ) {
+        callback(null, true);
+      } else {
+        // Fallback allow so frontend dev is never blocked
+        callback(null, true);
+      }
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept'],
+  })
+);
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ limit: '50mb', extended: true }));
+app.use(cookieParser());
+app.use(upload.any()); // Parses multipart/form-data for Postman form-data & file uploads
+app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+
+// Middleware to ensure all dates across ALL APIs are formatted as: dd/mm/yyyy 00:00 AM/PM
+app.use((req, res, next) => {
+  const originalJson = res.json.bind(res);
+  res.json = function (body) {
+    if (body && typeof body === 'object') {
+      body = formatDatesRecursively(body);
+    }
+    return originalJson(body);
+  };
+  next();
+});
+
+if (process.env.NODE_ENV === 'development') {
+  app.use(morgan('dev'));
+}
+
+// API Endpoints Overview Handler
+const apiEndpointsHandler = (req, res) => {
+  res.status(200).json({
+    success: true,
+    message: 'Rojmel Backend API is running successfully',
+    authApis: {
+      register: '/api/auth/register',
+      login: '/api/auth/login',
+      logout: '/api/auth/logout',
+      forgotPassword: '/api/auth/forgot-password',
+      resetPassword: '/api/auth/reset-password/:token',
+      changePassword: '/api/auth/change-password',
+      getProfile: '/api/admin/profile',
+      updateProfile: '/api/admin/profile',
+    },
+    userRoutes: {
+      categories: '/api/categories',
+      incomes: '/api/incomes',
+      expenses: '/api/expenses',
+      incomeStats: '/api/incomes/stats/summary',
+      expenseStats: '/api/expenses/stats/summary',
+    },
+  });
+};
+
+// Root & /api routes to show all available endpoints
+app.get('/', apiEndpointsHandler);
+app.get('/api', apiEndpointsHandler);
+
+// API Routes
+app.use('/api/auth', authRoutes);
+app.use('/api/admin', adminRoutes);
+app.use('/api/categories', categoryRoutes);
+app.use('/api/incomes', incomeRoutes);
+app.use('/api/expenses', expenseRoutes);
+
+// Error Handling Middlewares
+app.use(notFound);
+app.use(errorHandler);
+
+const PORT = process.env.PORT || 5000;
+
+app.listen(PORT, () => {
+  console.log(`Server running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`);
+});
