@@ -9,6 +9,10 @@ const connectDB = require('./config/db');
 const categoryRoutes = require('./routes/categoryRoutes');
 const incomeRoutes = require('./routes/incomeRoutes');
 const expenseRoutes = require('./routes/expenseRoutes');
+const petrolRoutes = require('./routes/petrolRoutes');
+const savingsRoutes = require('./routes/savingsRoutes');
+const subscriptionRoutes = require('./routes/subscriptionRoutes');
+const dayByDayRoutes = require('./routes/dayByDayRoutes');
 const authRoutes = require('./routes/authRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 const { notFound, errorHandler } = require('./middleware/errorHandler');
@@ -98,8 +102,18 @@ const apiEndpointsHandler = (req, res) => {
       categories: '/api/categories',
       incomes: '/api/incomes',
       expenses: '/api/expenses',
+      petrol: '/api/petrol',
+      savings: '/api/savings',
+      dayByDay: '/api/day-by-day',
+      subscriptionPlans: '/api/subscription/plans',
+      mySubscription: '/api/subscription/my-subscription',
+      purchaseSubscription: '/api/subscription/purchase',
+      subscriptionHistory: '/api/subscription/history',
       incomeStats: '/api/incomes/stats/summary',
       expenseStats: '/api/expenses/stats/summary',
+      petrolStats: '/api/petrol/stats/summary',
+      savingsStats: '/api/savings/stats/summary',
+      dayByDayStats: '/api/day-by-day/stats/summary',
     },
   });
 };
@@ -114,6 +128,14 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/categories', categoryRoutes);
 app.use('/api/incomes', incomeRoutes);
 app.use('/api/expenses', expenseRoutes);
+app.use('/api/petrol', petrolRoutes);
+app.use('/api/petrols', petrolRoutes);
+app.use('/api/savings', savingsRoutes);
+app.use('/api/saving', savingsRoutes);
+app.use('/api/subscription', subscriptionRoutes);
+app.use('/api/subscriptions', subscriptionRoutes);
+app.use('/api/day-by-day', dayByDayRoutes);
+app.use('/api/daybyday', dayByDayRoutes);
 
 // Error Handling Middlewares
 app.use(notFound);
@@ -121,6 +143,10 @@ app.use(errorHandler);
 
 const PORT = process.env.PORT || 5000;
 
-app.listen(PORT, () => {
-  console.log(`Server running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`);
-});
+if (process.env.NODE_ENV !== 'test') {
+  app.listen(PORT, () => {
+    console.log(`Server running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`);
+  });
+}
+
+module.exports = app;

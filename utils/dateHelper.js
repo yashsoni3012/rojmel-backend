@@ -56,7 +56,10 @@ const formatDatesRecursively = (obj) => {
       typeof value === 'string' &&
       /date|createdat|updatedat|expire/i.test(key)
     ) {
-      if (/^\d{1,2}-\d{1,2}-\d{4}\s+\d{2}:\d{2}\s+(AM|PM)$/i.test(value)) {
+      if (
+        /^\d{1,2}-\d{1,2}-\d{4}\s+\d{2}:\d{2}\s+(AM|PM)$/i.test(value) ||
+        /^[a-zA-Z]{3},\s+\d{1,2}\s+[a-zA-Z]{3},\s+\d{4}$/i.test(value)
+      ) {
         result[key] = value;
       } else if (
         /^\d{4}-\d{2}-\d{2}/.test(value) ||

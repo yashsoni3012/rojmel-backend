@@ -29,13 +29,18 @@ const expenseSchema = new mongoose.Schema(
     },
     paymentMode: {
       type: String,
-      enum: ['Cash', 'Bank Transfer', 'UPI', 'Cheque', 'Other'],
+      enum: ['Cash', 'Bank Transfer', 'UPI', 'Cheque', 'Card', 'Other'],
       default: 'Cash',
     },
     notes: {
       type: String,
       trim: true,
       default: '',
+    },
+    petrolId: {
+      type: Number,
+      ref: 'Petrol',
+      default: null,
     },
   },
   {

@@ -1,6 +1,7 @@
-const Income = require('../models/Income');
+﻿const Income = require('../models/Income');
 const Category = require('../models/Category');
 const { parseDate, resolveCategory } = require('../utils/dateAndCategoryHelper');
+const { getPaginationParams, formatPagination } = require('../utils/paginationHelper');
 
 // @desc    Get all income entries with filters & pagination
 // @route   GET /api/incomes
@@ -56,9 +57,7 @@ const getIncomes = async (req, res) => {
       ];
     }
 
-    const currentPage = Math.max(1, parseInt(page, 10) || 1);
-    const itemPerPage = Math.max(1, parseInt(item_per_page || limit, 10) || 20);
-    const skip = (currentPage - 1) * itemPerPage;
+    const { page: currentPage, limit: itemPerPage, skip } = getPaginationParams(req.query, 15);
 
     const sortOrder = order === 'asc' ? 1 : -1;
     const sortField = sortBy === 'id' ? '_id' : sortBy;
@@ -78,19 +77,12 @@ const getIncomes = async (req, res) => {
     ]);
 
     const totalIncome = totalAmountAgg.length > 0 ? totalAmountAgg[0].total : 0;
-    const totalPage = Math.ceil(totalItems / itemPerPage) || 1;
-    const hasMore = currentPage < totalPage;
+    const pagInfo = formatPagination(totalItems, currentPage, itemPerPage);
 
     res.status(200).json({
       success: true,
       totalIncome,
-      pagination: {
-        total_items: totalItems,
-        total_page: totalPage,
-        current_page: currentPage,
-        item_per_page: itemPerPage,
-        has_more: hasMore,
-      },
+      ...pagInfo,
       data: incomes,
     });
   } catch (error) {

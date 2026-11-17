@@ -1,6 +1,7 @@
-const Expense = require('../models/Expense');
+﻿const Expense = require('../models/Expense');
 const Category = require('../models/Category');
 const { parseDate, resolveCategory } = require('../utils/dateAndCategoryHelper');
+const { getPaginationParams, formatPagination } = require('../utils/paginationHelper');
 
 // @desc    Get all expense entries with filters & pagination
 // @route   GET /api/expenses
@@ -56,9 +57,7 @@ const getExpenses = async (req, res) => {
       ];
     }
 
-    const currentPage = Math.max(1, parseInt(page, 10) || 1);
-    const itemPerPage = Math.max(1, parseInt(item_per_page || limit, 10) || 20);
-    const skip = (currentPage - 1) * itemPerPage;
+    const { page: currentPage, limit: itemPerPage, skip } = getPaginationParams(req.query, 15);
 
     const sortOrder = order === 'asc' ? 1 : -1;
     const sortField = sortBy === 'id' ? '_id' : sortBy;
@@ -78,8 +77,7 @@ const getExpenses = async (req, res) => {
     ]);
 
     const totalExpenses = totalAmountAgg.length > 0 ? totalAmountAgg[0].total : 0;
-    const totalPage = Math.ceil(totalItems / itemPerPage) || 1;
-    const hasMore = currentPage < totalPage;
+    const pagInfo = formatPagination(totalItems, currentPage, itemPerPage);
 
     // Calculate daily average (default based on 30-day month as shown in UI)
     const dailyAverage = Math.round((totalExpenses / 30) * 100) / 100;
@@ -88,13 +86,7 @@ const getExpenses = async (req, res) => {
       success: true,
       totalExpenses,
       dailyAverage,
-      pagination: {
-        total_items: totalItems,
-        total_page: totalPage,
-        current_page: currentPage,
-        item_per_page: itemPerPage,
-        has_more: hasMore,
-      },
+      ...pagInfo,
       data: expenses,
     });
   } catch (error) {

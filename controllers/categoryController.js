@@ -1,4 +1,5 @@
 const Category = require('../models/Category');
+const { getPaginationParams, formatPagination } = require('../utils/paginationHelper');
 
 // @desc    Get all categories with pagination & filters
 // @route   GET /api/categories
@@ -19,7 +20,12 @@ const getCategories = async (req, res) => {
     const filter = {};
 
     if (type) {
-      filter.type = type.toLowerCase();
+      const lowerType = type.toLowerCase().trim();
+      if (['savings', 'saving', 'invest', 'investment'].includes(lowerType)) {
+        filter.type = { $in: ['savings', 'saving', 'invest', 'investment'] };
+      } else {
+        filter.type = lowerType;
+      }
     }
 
     if (isActive !== undefined) {
@@ -30,9 +36,7 @@ const getCategories = async (req, res) => {
       filter.name = { $regex: search, $options: 'i' };
     }
 
-    const currentPage = Math.max(1, parseInt(page, 10) || 1);
-    const itemPerPage = Math.max(1, parseInt(item_per_page || limit, 10) || 20);
-    const skip = (currentPage - 1) * itemPerPage;
+    const { page: currentPage, limit: itemPerPage, skip } = getPaginationParams(req.query, 15);
 
     const sortOrder = order === 'asc' ? 1 : -1;
     const sortField = sortBy === 'id' ? '_id' : sortBy;
@@ -46,18 +50,11 @@ const getCategories = async (req, res) => {
       Category.countDocuments(filter),
     ]);
 
-    const totalPage = Math.ceil(totalItems / itemPerPage) || 1;
-    const hasMore = currentPage < totalPage;
+    const pagInfo = formatPagination(totalItems, currentPage, itemPerPage);
 
     res.status(200).json({
       success: true,
-      pagination: {
-        total_items: totalItems,
-        total_page: totalPage,
-        current_page: currentPage,
-        item_per_page: itemPerPage,
-        has_more: hasMore,
-      },
+      ...pagInfo,
       data: categories,
     });
   } catch (error) {

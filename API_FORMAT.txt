@@ -36,8 +36,12 @@ Success Response (200 OK):
     "categories": "/api/categories",
     "incomes": "/api/incomes",
     "expenses": "/api/expenses",
+    "petrol": "/api/petrol",
+    "savings": "/api/savings",
     "incomeStats": "/api/incomes/stats/summary",
-    "expenseStats": "/api/expenses/stats/summary"
+    "expenseStats": "/api/expenses/stats/summary",
+    "petrolStats": "/api/petrol/stats/summary",
+    "savingsStats": "/api/savings/stats/summary"
   }
 }
 
@@ -949,10 +953,831 @@ Success Response (200 OK):
 
 
 ================================================================================
-6. ERROR RESPONSES
+6. PETROL APIs (/api/petrol)
+================================================================================
+* Automatic Expense Sync: Whenever a petrol entry is created, updated, or deleted via /api/petrol, it automatically synchronizes with /api/expenses under the Petrol category. Total expenses, category breakdown, and stats stay 100% in sync in real-time.
+
+[6.1] GET ALL PETROL ENTRIES (WITH FILTERS & PAGINATION)
+Endpoint : GET /api/petrol   (also accessible at /api/petrols)
+Query Parameters (Optional):
+  - page          : number  (optional, default: 1)
+  - item_per_page : number  (optional, default: 20)  [alias: limit]
+  - month         : string  (optional) -> "November, 2026", "2026-11", or "November"
+  - year          : number  (optional) -> 2026
+  - startDate     : string  (optional) -> "DD-MM-YYYY" or "YYYY-MM-DD"
+  - endDate       : string  (optional) -> "DD-MM-YYYY" or "YYYY-MM-DD"
+  - paymentMode   : string  (optional) -> "Cash", "UPI", "Bank Transfer", "Card", etc.
+  - search        : string  (optional) -> Search keyword in notes, amount, litres, or odometer
+  - sortBy        : string  (optional, default: "_id")
+  - order         : string  (optional, default: "desc")
+
+Example URL:
+  http://localhost:5000/api/petrol?month=November,%202026&page=1&item_per_page=20
+
+Success Response (200 OK):
+{
+  "success": true,
+  "totalPetrol": 2766.76,
+  "totalAmount": 2766.76,
+  "totalLitres": 28.3,
+  "averageRate": 97.77,
+  "totalEntries": 2,
+  "pagination": {
+    "total_items": 2,
+    "total_page": 1,
+    "current_page": 1,
+    "item_per_page": 20,
+    "has_more": false
+  },
+  "data": [
+    {
+      "_id": 2,
+      "date": "17-11-2026 12:00 AM",
+      "litres": 16.05,
+      "ratePerLitre": 97.38,
+      "odometer": 15321,
+      "amount": 1562.95,
+      "notes": "Full tank refuel at Indian Oil",
+      "paymentMode": "Cash",
+      "createdAt": "17-11-2026 12:22 PM",
+      "updatedAt": "17-11-2026 12:22 PM"
+    },
+    {
+      "_id": 1,
+      "date": "15-11-2026 12:00 AM",
+      "litres": 12.25,
+      "ratePerLitre": 98.27,
+      "odometer": 14923,
+      "amount": 1203.81,
+      "notes": "Refuel at HP Petrol Pump",
+      "paymentMode": "UPI",
+      "createdAt": "17-11-2026 12:22 PM",
+      "updatedAt": "17-11-2026 12:22 PM"
+    }
+  ]
+}
+
+
+[6.2] GET PETROL SUMMARY & STATS
+Endpoint : GET /api/petrol/stats/summary
+Query Parameters (Optional):
+  - month     : string (optional) -> "November, 2026" or "2026-11"
+  - year      : number (optional) -> 2026
+  - startDate : string (optional) -> "YYYY-MM-DD"
+  - endDate   : string (optional) -> "YYYY-MM-DD"
+
+Success Response (200 OK):
+{
+  "success": true,
+  "totalPetrol": 2766.76,
+  "totalAmount": 2766.76,
+  "totalLitres": 28.3,
+  "averageRate": 97.77,
+  "totalEntries": 2,
+  "monthlyStats": [
+    {
+      "year": 2026,
+      "month": 11,
+      "totalAmount": 2766.76,
+      "totalLitres": 28.3,
+      "count": 2
+    }
+  ]
+}
+
+
+[6.3] GET SINGLE PETROL ENTRY BY ID
+Endpoint : GET /api/petrol/:id   (e.g., /api/petrol/1)
+
+Success Response (200 OK):
+{
+  "success": true,
+  "data": {
+    "_id": 1,
+    "date": "15-11-2026 12:00 AM",
+    "litres": 12.25,
+    "ratePerLitre": 98.27,
+    "odometer": 14923,
+    "amount": 1203.81,
+    "notes": "Refuel at HP Petrol Pump",
+    "paymentMode": "UPI",
+    "createdAt": "17-11-2026 12:22 PM",
+    "updatedAt": "17-11-2026 12:22 PM"
+  }
+}
+
+
+[6.4] CREATE NEW PETROL ENTRY
+Endpoint : POST /api/petrol
+Headers  : Content-Type: application/json (or multipart/form-data)
+
+Request Body Fields:
+  - date         : string  (optional)  -> Date string "DD-MM-YYYY" or "YYYY-MM-DD" (default: current date)
+  - amount       : number  (required)  -> Amount in ₹ (e.g., 1562.95)
+                                          *Note: If amount omitted, auto-calculated as (litres * ratePerLitre).
+  - litres       : number  (optional)  -> Litres filled (e.g., 16.05) (stored as null if omitted)
+  - ratePerLitre : number  (optional)  -> ₹ per litre (e.g., 97.38) (stored as null if omitted)
+  - odometer     : number  (optional)  -> Vehicle odometer in km (e.g., 15321) (stored as null if omitted)
+  - notes        : string  (optional)  -> Note / description [aliases: note, description]
+  - paymentMode  : string  (optional)  -> "Cash" | "UPI" | "Bank Transfer" | "Card" | "Other" (default: "Cash")
+
+Request Body Example (With All Fields):
+{
+  "date": "17-11-2026",
+  "litres": 16.05,
+  "ratePerLitre": 97.38,
+  "odometer": 15321,
+  "amount": 1562.95,
+  "notes": "Full tank refuel at Indian Oil",
+  "paymentMode": "Cash"
+}
+
+Request Body Example (Without Litres/Odometer - Saved as null):
+{
+  "date": "17-11-2026",
+  "amount": 500,
+  "notes": "Quick fuel fill",
+  "paymentMode": "UPI"
+}
+
+Success Response (201 Created):
+{
+  "success": true,
+  "message": "Petrol entry recorded successfully",
+  "data": {
+    "_id": 3,
+    "date": "17-11-2026 12:00 AM",
+    "litres": 16.05,
+    "ratePerLitre": 97.38,
+    "odometer": 15321,
+    "amount": 1562.95,
+    "notes": "Full tank refuel at Indian Oil",
+    "paymentMode": "Cash",
+    "createdAt": "17-11-2026 12:22 PM",
+    "updatedAt": "17-11-2026 12:22 PM"
+  }
+}
+
+
+[6.5] UPDATE PETROL ENTRY (PATCH & PUT)
+Endpoint : PATCH /api/petrol/:id   or   PUT /api/petrol/:id
+Headers  : Content-Type: application/json (or multipart/form-data)
+
+Request Body Fields (All optional):
+  - date         : string  (optional)  -> Updated date "DD-MM-YYYY" or "YYYY-MM-DD"
+  - litres       : number  (optional)  -> Updated litres (can set number or null)
+  - ratePerLitre : number  (optional)  -> Updated ₹/litre (can set number or null)
+  - odometer     : number  (optional)  -> Updated odometer (can set number or null)
+  - amount       : number  (optional)  -> Updated amount
+  - notes        : string  (optional)  -> Updated note [aliases: note, description]
+  - paymentMode  : string  (optional)  -> Updated payment mode
+
+Request Body Example:
+{
+  "notes": "Updated note: HP Pump full tank",
+  "odometer": 15450
+}
+
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "Petrol entry updated successfully",
+  "data": {
+    "_id": 1,
+    "date": "15-11-2026 12:00 AM",
+    "litres": 12.25,
+    "ratePerLitre": 98.27,
+    "odometer": 15450,
+    "amount": 1203.81,
+    "notes": "Updated note: HP Pump full tank",
+    "paymentMode": "UPI",
+    "createdAt": "17-11-2026 12:22 PM",
+    "updatedAt": "17-11-2026 12:30 PM"
+  }
+}
+
+
+[6.6] DELETE PETROL ENTRY
+Endpoint : DELETE /api/petrol/:id   (e.g., /api/petrol/1)
+
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "Petrol entry deleted successfully",
+  "data": {
+    "id": 1
+  }
+}
+
+
+================================================================================
+7. SAVINGS APIs (/api/savings)
 ================================================================================
 
-[6.1] ROUTE NOT FOUND (404 Not Found)
+[7.1] GET ALL SAVINGS ENTRIES (WITH FILTERS & PAGINATION)
+Endpoint : GET /api/savings   (also accessible at /api/saving)
+Query Parameters (Optional):
+  - page          : number  (optional, default: 1)
+  - item_per_page : number  (optional, default: 20)  [alias: limit]
+  - month         : string  (optional) -> "November, 2026", "2026-11", or "November"
+  - year          : number  (optional) -> 2026
+  - startDate     : string  (optional) -> "DD-MM-YYYY" or "YYYY-MM-DD"
+  - endDate       : string  (optional) -> "DD-MM-YYYY" or "YYYY-MM-DD"
+  - category      : number | string (optional) -> Category ID (e.g. 7) or name (e.g. "Savings deposit")
+  - paymentMode   : string  (optional) -> "Cash", "UPI", "Bank Transfer", etc.
+  - search        : string  (optional) -> Search keyword in notes, amount, or category name
+  - sortBy        : string  (optional, default: "_id")
+  - order         : string  (optional, default: "desc")
+
+Example URL:
+  http://localhost:5000/api/savings?month=November,%202026&page=1&item_per_page=20
+
+Success Response (200 OK):
+{
+  "success": true,
+  "totalSavings": 2000,
+  "dailyAverage": 66.67,
+  "pagination": {
+    "total_items": 2,
+    "total_page": 1,
+    "current_page": 1,
+    "item_per_page": 20,
+    "has_more": false
+  },
+  "data": [
+    {
+      "_id": 2,
+      "date": "16-11-2026 12:00 AM",
+      "category": {
+        "_id": 8,
+        "name": "Investment"
+      },
+      "amount": 1500,
+      "notes": "SIP Mutual fund equity investment",
+      "paymentMode": "UPI",
+      "createdAt": "17-11-2026 12:46 PM",
+      "updatedAt": "17-11-2026 12:46 PM"
+    },
+    {
+      "_id": 1,
+      "date": "17-11-2026 12:00 AM",
+      "category": {
+        "_id": 7,
+        "name": "Savings deposit"
+      },
+      "amount": 500,
+      "notes": "Monthly savings deposit into emergency reserve",
+      "paymentMode": "Bank Transfer",
+      "createdAt": "17-11-2026 12:46 PM",
+      "updatedAt": "17-11-2026 12:46 PM"
+    }
+  ]
+}
+
+
+[7.2] GET SAVINGS SUMMARY & STATS
+Endpoint : GET /api/savings/stats/summary
+Query Parameters (Optional):
+  - month     : string (optional) -> "November, 2026" or "2026-11"
+  - year      : number (optional) -> 2026
+  - startDate : string (optional) -> "YYYY-MM-DD"
+  - endDate   : string (optional) -> "YYYY-MM-DD"
+
+Success Response (200 OK):
+{
+  "success": true,
+  "totalSavings": 2000,
+  "dailyAverage": 66.67,
+  "totalEntries": 2,
+  "byCategory": [
+    {
+      "_id": 8,
+      "categoryName": "Investment",
+      "totalAmount": 1500,
+      "count": 1
+    },
+    {
+      "_id": 7,
+      "categoryName": "Savings deposit",
+      "totalAmount": 500,
+      "count": 1
+    }
+  ],
+  "monthlyStats": [
+    {
+      "year": 2026,
+      "month": 11,
+      "totalAmount": 2000,
+      "count": 2
+    }
+  ]
+}
+
+
+[7.3] GET SINGLE SAVINGS ENTRY BY ID
+Endpoint : GET /api/savings/:id   (e.g., /api/savings/1)
+
+Success Response (200 OK):
+{
+  "success": true,
+  "data": {
+    "_id": 1,
+    "date": "17-11-2026 12:00 AM",
+    "category": {
+      "_id": 7,
+      "name": "Savings deposit"
+    },
+    "amount": 500,
+    "notes": "Monthly savings deposit into emergency reserve",
+    "paymentMode": "Bank Transfer",
+    "createdAt": "17-11-2026 12:46 PM",
+    "updatedAt": "17-11-2026 12:46 PM"
+  }
+}
+
+
+[7.4] CREATE NEW SAVINGS ENTRY
+Endpoint : POST /api/savings
+Headers  : Content-Type: application/json (or multipart/form-data)
+
+Request Body Fields:
+  - date        : string  (optional)  -> Date string "DD-MM-YYYY" or "YYYY-MM-DD" (default: current date)
+  - category    : number | string (required) -> Category ID (e.g. 7) or name (e.g. "Savings deposit", "Investment")
+  - amount      : number  (required)  -> Amount in ₹ (e.g., 500)
+  - notes       : string  (optional)  -> Note / remarks [aliases: note, description]
+  - paymentMode : string  (optional)  -> "Cash" | "UPI" | "Bank Transfer" | "Card" | "Other" (default: "Cash")
+
+Request Body Example:
+{
+  "date": "17-11-2026",
+  "category": "Savings deposit",
+  "amount": 500,
+  "notes": "Monthly savings deposit into emergency reserve",
+  "paymentMode": "Bank Transfer"
+}
+
+Success Response (201 Created):
+{
+  "success": true,
+  "message": "Savings entry recorded successfully",
+  "data": {
+    "_id": 1,
+    "date": "17-11-2026 12:00 AM",
+    "category": {
+      "_id": 7,
+      "name": "Savings deposit"
+    },
+    "amount": 500,
+    "notes": "Monthly savings deposit into emergency reserve",
+    "paymentMode": "Bank Transfer",
+    "createdAt": "17-11-2026 12:46 PM",
+    "updatedAt": "17-11-2026 12:46 PM"
+  }
+}
+
+
+[7.5] UPDATE SAVINGS ENTRY (PATCH & PUT)
+Endpoint : PATCH /api/savings/:id   or   PUT /api/savings/:id
+Headers  : Content-Type: application/json (or multipart/form-data)
+
+Request Body Fields (All optional):
+  - date        : string  (optional)  -> Updated date
+  - category    : number | string (optional) -> Updated category ID or name
+  - amount      : number  (optional)  -> Updated amount
+  - notes       : string  (optional)  -> Updated note [aliases: note, description]
+  - paymentMode : string  (optional)  -> Updated payment mode
+
+Request Body Example:
+{
+  "amount": 600,
+  "notes": "Updated savings amount to 600"
+}
+
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "Savings entry updated successfully",
+  "data": {
+    "_id": 1,
+    "date": "17-11-2026 12:00 AM",
+    "category": {
+      "_id": 7,
+      "name": "Savings deposit"
+    },
+    "amount": 600,
+    "notes": "Updated savings amount to 600",
+    "paymentMode": "Bank Transfer",
+    "createdAt": "17-11-2026 12:46 PM",
+    "updatedAt": "17-11-2026 12:50 PM"
+  }
+}
+
+
+[7.6] DELETE SAVINGS ENTRY
+Endpoint : DELETE /api/savings/:id   (e.g., /api/savings/1)
+
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "Savings entry deleted successfully",
+  "data": {
+    "id": 1
+  }
+}
+
+
+================================================================================
+8. SUBSCRIPTION APIs (/api/subscription)
+================================================================================
+
+[8.1] GET ALL SUBSCRIPTION PLANS (Free, Pro, Premium)
+Endpoint : GET /api/subscription/plans   (Public / Protected)
+Description: Returns the 3 streamlined plans: Free, Pro, Premium.
+Query Parameters (Optional):
+  - discount           : number  (optional) -> Dynamic discount % e.g. 20 (deducts 20% from plan originalAmount)
+  - discountPercentage : number  (optional) -> Alias for discount
+  - coupon / couponCode: string  (optional) -> Apply coupon code e.g. "ROJMEL20" to recalculate prices
+
+Example URLs:
+  http://localhost:5000/api/subscription/plans
+  http://localhost:5000/api/subscription/plans?discount=25
+  http://localhost:5000/api/subscription/plans?coupon=ROJMEL20
+
+Success Response (200 OK):
+{
+  "success": true,
+  "count": 3,
+  "data": [
+    {
+      "_id": 1,
+      "name": "Free",
+      "code": "free",
+      "originalAmount": 0,
+      "discountPercentage": 0,
+      "discountAmount": 0,
+      "amount": 0,
+      "price": 0,
+      "duration": "7 Days",
+      "durationDays": 7,
+      "billingCycle": "free",
+      "badge": "Starter",
+      "isPopular": false,
+      "couponCode": "",
+      "description": "Essential ledger tools for individual personal use",
+      "features": [
+        "Daily Income & Expense logging",
+        "Basic Category tracking",
+        "Local offline storage",
+        "Standard calculations & statistics",
+        "Single device access"
+      ],
+      "isActive": true
+    },
+    {
+      "_id": 2,
+      "name": "Pro",
+      "code": "pro",
+      "originalAmount": 129,
+      "discountPercentage": 0,
+      "discountAmount": 0,
+      "amount": 129,
+      "price": 129,
+      "duration": "1 Month",
+      "durationDays": 30,
+      "billingCycle": "monthly",
+      "badge": "Save ₹30",
+      "isPopular": true,
+      "couponCode": "ROJMEL20",
+      "description": "Advanced insights and analytics for professionals at ₹129/month (Get for ₹99 with coupon ROJMEL20)",
+      "features": [
+        "Everything in Free",
+        "Unlimited entries across all modules",
+        "Petrol & Mileage log calculator",
+        "Savings & Investment tracking",
+        "Detailed visual category analytics",
+        "Excel & PDF monthly reports"
+      ],
+      "isActive": true
+    },
+    {
+      "_id": 3,
+      "name": "Premium",
+      "code": "premium",
+      "originalAmount": 1299,
+      "discountPercentage": 0,
+      "discountAmount": 0,
+      "amount": 1299,
+      "price": 1299,
+      "duration": "1 Year",
+      "durationDays": 365,
+      "billingCycle": "yearly",
+      "badge": "Save ₹300",
+      "isPopular": false,
+      "couponCode": "SPECIAL30",
+      "description": "Comprehensive financial suite with direct assistance & cloud backups at ₹1299/year (Get for ₹999 with coupon SPECIAL30)",
+      "features": [
+        "Everything in Pro",
+        "Multi-account ledger management",
+        "Automated monthly budgeting & alerts",
+        "Vendor & client note tags",
+        "Tax & GST summary calculation",
+        "Permanent cloud data backup",
+        "Direct developer assistance"
+      ],
+      "isActive": true
+    }
+  ]
+}
+
+
+[8.2] VALIDATE / APPLY COUPON
+Endpoint : POST /api/subscription/apply-coupon   (Public / Protected)
+Headers  : Content-Type: application/json
+Request Body:
+{
+  "couponCode": "ROJMEL20",
+  "planId": 2
+}
+
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "Coupon ROJMEL20 applied successfully (23% OFF)",
+  "data": {
+    "couponCode": "ROJMEL20",
+    "discountPercentage": 23,
+    "description": "Special Pro plan coupon - Get Pro for ₹99/month (Save ₹30)",
+    "planId": 2,
+    "planName": "Pro",
+    "originalAmount": 129,
+    "discountAmount": 30,
+    "finalAmount": 99,
+    "amount": 99,
+    "price": 99
+  }
+}
+
+
+[8.3] GET AVAILABLE COUPONS
+Endpoint : GET /api/subscription/coupons   (Public / Protected)
+Success Response (200 OK):
+{
+  "success": true,
+  "count": 5,
+  "data": [
+    { "code": "ROJMEL10", "discountPercentage": 10, "discountAmount": 0, "targetPlan": "all", "description": "10% discount on all plans" },
+    { "code": "ROJMEL20", "discountPercentage": 23, "discountAmount": 30, "targetPlan": "pro", "description": "Special Pro plan coupon - Get Pro for ₹99/month (Save ₹30)" },
+    { "code": "SPECIAL20", "discountPercentage": 23, "discountAmount": 300, "targetPlan": "premium", "description": "Special Premium plan coupon - Get Premium for ₹999/year (Save ₹300)" },
+    { "code": "SPECIAL30", "discountPercentage": 23, "discountAmount": 300, "targetPlan": "premium", "description": "Special Annual discount - Get Premium for ₹999/year (Save ₹300)" },
+    { "code": "WELCOME50", "discountPercentage": 50, "discountAmount": 0, "targetPlan": "all", "description": "50% welcome discount on first purchase" }
+  ]
+}
+
+
+[8.4] GET MY SUBSCRIPTION
+Endpoint : GET /api/subscription/my-subscription   (Protected)
+Description: Returns user's currently active subscription. For new users with no prior subscription, automatically grants and returns their 7-Day Free Plan.
+
+Success Response (200 OK):
+{
+  "success": true,
+  "data": {
+    "_id": 1,
+    "planId": 1,
+    "planName": "Free",
+    "originalAmount": 0,
+    "discountPercentage": 0,
+    "discountAmount": 0,
+    "amount": 0,
+    "couponCode": "",
+    "paymentMethod": "free",
+    "paymentStatus": "not_required",
+    "status": "active",
+    "startDate": "17-11-2026",
+    "endDate": "24-11-2026",
+    "remainingDays": 7
+  }
+}
+
+
+[8.5] PURCHASE / SUBSCRIBE TO A PLAN (WITH COUPON SUPPORT)
+Endpoint : POST /api/subscription/purchase   (Protected)
+Headers  : Content-Type: application/json
+
+Request Body Fields:
+  - planId             : number | string (required) -> Plan ID (e.g. 2, "pro", "Pro")
+  - paymentMethod      : string          (optional) -> "cash", "upi", "card", "online" (default: "cash")
+  - couponCode / coupon: string          (optional) -> e.g. "ROJMEL20" (calculates discount and subtracts from price)
+  - discountPercentage : number          (optional) -> e.g. 20 (direct discount % override)
+  - notes              : string          (optional) -> Additional purchase note
+
+Request Body Example:
+{
+  "planId": 2,
+  "paymentMethod": "upi",
+  "couponCode": "ROJMEL20"
+}
+
+Success Response (201 Created):
+{
+  "success": true,
+  "message": "Subscription request submitted successfully",
+  "data": {
+    "_id": 9,
+    "planId": 2,
+    "planName": "Pro",
+    "originalAmount": 999,
+    "discountPercentage": 20,
+    "discountAmount": 200,
+    "amount": 799,
+    "couponCode": "ROJMEL20",
+    "paymentMethod": "upi",
+    "paymentStatus": "pending",
+    "status": "pending",
+    "startDate": "17-11-2026",
+    "endDate": "17-11-2027"
+  }
+}
+
+
+[8.6] GET SUBSCRIPTION HISTORY
+Endpoint : GET /api/subscription/history   (Protected)
+Description: Returns user's past subscription and renewal history, ordered latest first, with clean 5-field pagination.
+
+Success Response (200 OK):
+{
+  "success": true,
+  "pagination": {
+    "total_items": 1,
+    "total_page": 1,
+    "current_page": 1,
+    "item_per_page": 20,
+    "has_more": false
+  },
+  "data": [
+    {
+      "_id": 1,
+      "planId": 1,
+      "planName": "Free",
+      "originalAmount": 0,
+      "discountPercentage": 0,
+      "discountAmount": 0,
+      "amount": 0,
+      "couponCode": "",
+      "paymentMethod": "free",
+      "paymentStatus": "not_required",
+      "status": "active",
+      "startDate": "17-11-2026",
+      "endDate": "24-11-2026"
+    }
+  ]
+}
+
+
+[8.7] ACTIVATE / APPROVE SUBSCRIPTION (ADMIN)
+Endpoint : PATCH /api/subscription/activate/:id   (Protected)
+Description: Marks a pending subscription as paid and activates it.
+
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "Subscription for Pro has been activated successfully",
+  "data": {
+    "_id": 9,
+    "planId": 2,
+    "planName": "Pro",
+    "amount": 799,
+    "paymentMethod": "upi",
+    "paymentStatus": "paid",
+    "status": "active"
+  }
+}
+
+
+
+================================================================================
+9. DAY BY DAY APIs (/api/day-by-day)
+================================================================================
+
+[9.1] GET DAY BY DAY SUMMARY & BREAKDOWN
+Endpoint : GET /api/day-by-day   (Protected, also accessible at /api/daybyday)
+Description: Returns daily grouped financial totals (Income, Expense, Savings, and Net Balance) matching the Day by day dashboard screen.
+Query Parameters (Optional):
+  - month          : string  (optional) -> "November, 2026", "2026-11", or "November" (default: current month)
+  - year           : number  (optional) -> 2026
+  - startDate      : string  (optional) -> "DD-MM-YYYY" or "YYYY-MM-DD"
+  - endDate        : string  (optional) -> "DD-MM-YYYY" or "YYYY-MM-DD"
+  - search         : string  (optional) -> Search by date ("15", "Nov", "17") or amounts ("500")
+  - activityFilter : string  (optional) -> "all" | "income" | "expense" | "savings" | "positive" | "negative"
+  - page           : number  (optional, default: 1)
+  - limit          : number  (optional, default: 31)  [alias: item_per_page]
+  - sortBy         : string  (optional, default: "date")
+  - order          : string  (optional, default: "desc")
+
+Example URL:
+  http://localhost:5000/api/day-by-day?month=November,%202026
+
+Success Response (200 OK):
+{
+  "success": true,
+  "totalIncome": 125000,
+  "totalExpenses": 7479.71,
+  "totalSavings": 2000,
+  "netBalance": 115520.29,
+  "summary": {
+    "totalIncome": 125000,
+    "totalExpenses": 7479.71,
+    "totalSavings": 2000,
+    "netBalance": 115520.29
+  },
+  "activityFilter": "all",
+  "totalRecordedDays": 4,
+  "pagination": {
+    "total_items": 4,
+    "total_page": 1,
+    "current_page": 1,
+    "item_per_page": 31,
+    "has_more": false
+  },
+  "data": [
+    {
+      "date": "Tue, 17 Nov, 2026",
+      "income": 0,
+      "expense": 3625.9,
+      "savings": 500,
+      "netBalance": -4125.9
+    },
+    {
+      "date": "Mon, 16 Nov, 2026",
+      "income": 0,
+      "expense": 0,
+      "savings": 1500,
+      "netBalance": -1500
+    },
+    {
+      "date": "Sun, 15 Nov, 2026",
+      "income": 0,
+      "expense": 1203.81,
+      "savings": 0,
+      "netBalance": -1203.81
+    },
+    {
+      "date": "Sat, 14 Nov, 2026",
+      "income": 125000,
+      "expense": 2650,
+      "savings": 0,
+      "netBalance": 122350
+    }
+  ]
+}
+
+
+[9.2] GET DAY BY DAY STATS SUMMARY
+Endpoint : GET /api/day-by-day/stats/summary   (Protected)
+Description: Returns overall Total Income, Total Expenses, Total Savings, Net Balance, and entry counts.
+
+Success Response (200 OK):
+{
+  "success": true,
+  "totalIncome": 125000,
+  "totalExpenses": 7479.71,
+  "totalSavings": 2000,
+  "netBalance": 115520.29,
+  "counts": {
+    "incomeEntries": 3,
+    "expenseEntries": 7,
+    "savingsEntries": 2
+  }
+}
+
+
+[9.3] GET SINGLE DAY DETAILS
+Endpoint : GET /api/day-by-day/:date   (Protected)   (e.g., /api/day-by-day/17-11-2026)
+Description: Returns full day breakdown with separate arrays of Incomes, Expenses, and Savings.
+
+Success Response (200 OK):
+{
+  "success": true,
+  "date": "2026-11-17",
+  "formattedDate": "Tue, 17 Nov, 2026",
+  "income": 0,
+  "expense": 3625.9,
+  "savings": 500,
+  "netBalance": -4125.9,
+  "totalEntries": 4,
+  "data": {
+    "incomes": [],
+    "expenses": [ ... ],
+    "savings": [ ... ]
+  }
+}
+
+
+================================================================================
+10. ERROR RESPONSES
+================================================================================
+
+[10.1] ROUTE NOT FOUND (404 Not Found)
 When an invalid or unknown URL is requested:
 Status: 404
 {
@@ -960,7 +1785,7 @@ Status: 404
   "message": "route not found"
 }
 
-[6.2] VALIDATION / BAD REQUEST ERROR (400 Bad Request)
+[10.2] VALIDATION / BAD REQUEST ERROR (400 Bad Request)
 When required fields are missing or invalid:
 Status: 400
 {
@@ -968,7 +1793,7 @@ Status: 400
   "message": "Detailed validation error message"
 }
 
-[6.3] CONFLICT ERROR (409 Conflict)
+[10.3] CONFLICT ERROR (409 Conflict)
 When a duplicate record exists (e.g., existing email, mobile, or category):
 Status: 409
 {
@@ -976,7 +1801,7 @@ Status: 409
   "message": "User already exists with this email address"
 }
 
-[6.4] UNAUTHORIZED ERROR (401 Unauthorized)
+[10.4] UNAUTHORIZED ERROR (401 Unauthorized)
 When cookie token is missing/removed or invalid:
 Status: 401
 {
@@ -989,3 +1814,5 @@ Or when login credentials are invalid:
   "message": "Invalid email or password"
 }
 ================================================================================
+
+
