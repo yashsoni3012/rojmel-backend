@@ -57,6 +57,10 @@ const subscriptionSchema = new mongoose.Schema(
       required: true,
       min: 0,
     },
+    price: {
+      type: Number,
+      min: 0,
+    },
     paymentMethod: {
       type: String,
       enum: ['cash', 'upi', 'card', 'bank_transfer', 'online', 'free'],

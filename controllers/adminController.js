@@ -7,6 +7,9 @@ const { extractToken, isTokenBlacklisted } = require('../middleware/authMiddlewa
 // Format admin profile data according to required structure
 const formatAdminProfile = (admin) => ({
   _id: admin._id,
+  userId: admin._id,
+  username: admin.username || admin.name || admin.ownerName || '',
+  userName: admin.name || admin.ownerName || admin.username || '',
   ownerName: admin.ownerName || admin.name || '',
   name: admin.name || admin.ownerName || '',
   email: admin.email || '',

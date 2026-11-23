@@ -1390,99 +1390,117 @@ Success Response (200 OK):
 8. SUBSCRIPTION APIs (/api/subscription)
 ================================================================================
 
-[8.1] GET ALL SUBSCRIPTION PLANS (Free, Pro, Premium)
+[8.1] GET ALL SUBSCRIPTION PLANS (1 Free Trial + 3 Paid Plans)
 Endpoint : GET /api/subscription/plans   (Public / Protected)
-Description: Returns the 3 streamlined plans: Free, Pro, Premium.
-Query Parameters (Optional):
-  - discount           : number  (optional) -> Dynamic discount % e.g. 20 (deducts 20% from plan originalAmount)
-  - discountPercentage : number  (optional) -> Alias for discount
-  - coupon / couponCode: string  (optional) -> Apply coupon code e.g. "ROJMEL20" to recalculate prices
+Description: Returns the 4 simplified plans with clean pricing:
+  1. Free Trial: 7 Days (₹0 - can be applied only once per user)
+  2. Monthly   : 1 Month (₹69)
+  3. 3 Months  : 3 Months (₹149)
+  4. 6 Months  : 6 Months (₹449)
 
-Example URLs:
+Example URL:
   http://localhost:5000/api/subscription/plans
-  http://localhost:5000/api/subscription/plans?discount=25
-  http://localhost:5000/api/subscription/plans?coupon=ROJMEL20
 
 Success Response (200 OK):
 {
   "success": true,
-  "count": 3,
+  "count": 4,
   "data": [
     {
       "_id": 1,
-      "name": "Free",
+      "name": "Free Trial",
       "code": "free",
-      "originalAmount": 0,
-      "discountPercentage": 0,
-      "discountAmount": 0,
-      "amount": 0,
       "price": 0,
+      "amount": 0,
       "duration": "7 Days",
       "durationDays": 7,
       "billingCycle": "free",
-      "badge": "Starter",
+      "badge": "7 Days Trial",
       "isPopular": false,
-      "couponCode": "",
-      "description": "Essential ledger tools for individual personal use",
+      "canApply": true,
+      "description": "7 days free trial (can be applied only once)",
       "features": [
-        "Daily Income & Expense logging",
-        "Basic Category tracking",
-        "Local offline storage",
-        "Standard calculations & statistics",
-        "Single device access"
+        "Date-wise filtered Excel download (Daily, Monthly & Yearly calculated reports)",
+        "Daily, Monthly & Yearly financial report analytics & calculated summaries",
+        "Daily Income, Expense, Petrol & Savings tracking with auto net balance",
+        "Category-wise expense breakdown & statistical analytics",
+        "Local offline storage & secure cloud sync",
+        "Full access for 7 days (single-use trial)"
       ],
       "isActive": true
     },
     {
       "_id": 2,
-      "name": "Pro",
-      "code": "pro",
-      "originalAmount": 129,
-      "discountPercentage": 0,
-      "discountAmount": 0,
-      "amount": 129,
-      "price": 129,
+      "name": "Monthly",
+      "code": "monthly",
+      "price": 69,
+      "amount": 69,
       "duration": "1 Month",
       "durationDays": 30,
       "billingCycle": "monthly",
-      "badge": "Save ₹30",
+      "badge": "Popular",
       "isPopular": true,
-      "couponCode": "ROJMEL20",
-      "description": "Advanced insights and analytics for professionals at ₹129/month (Get for ₹99 with coupon ROJMEL20)",
+      "canApply": true,
+      "description": "Full ledger & insights access for 1 month at ₹69",
       "features": [
-        "Everything in Free",
-        "Unlimited entries across all modules",
-        "Petrol & Mileage log calculator",
-        "Savings & Investment tracking",
-        "Detailed visual category analytics",
-        "Excel & PDF monthly reports"
+        "Date-wise filtered Excel download (Daily, Monthly & Yearly calculated reports)",
+        "Daily, Monthly & Yearly financial report analytics & calculated summaries",
+        "Daily Income, Expense, Petrol & Savings tracking with auto net balance",
+        "Category-wise expense breakdown & statistical analytics",
+        "Local offline storage & secure cloud sync",
+        "Unlimited entries across all modules for 1 Month",
+        "Automated monthly budgeting & alerts"
       ],
       "isActive": true
     },
     {
       "_id": 3,
-      "name": "Premium",
-      "code": "premium",
-      "originalAmount": 1299,
-      "discountPercentage": 0,
-      "discountAmount": 0,
-      "amount": 1299,
-      "price": 1299,
-      "duration": "1 Year",
-      "durationDays": 365,
-      "billingCycle": "yearly",
-      "badge": "Save ₹300",
+      "name": "3 Months",
+      "code": "quarterly",
+      "price": 149,
+      "amount": 149,
+      "duration": "3 Months",
+      "durationDays": 90,
+      "billingCycle": "quarterly",
+      "badge": "Popular",
       "isPopular": false,
-      "couponCode": "SPECIAL30",
-      "description": "Comprehensive financial suite with direct assistance & cloud backups at ₹1299/year (Get for ₹999 with coupon SPECIAL30)",
+      "canApply": true,
+      "description": "Full ledger & insights access for 3 months at ₹149",
       "features": [
-        "Everything in Pro",
-        "Multi-account ledger management",
+        "Date-wise filtered Excel download (Daily, Monthly & Yearly calculated reports)",
+        "Daily, Monthly & Yearly financial report analytics & calculated summaries",
+        "Daily Income, Expense, Petrol & Savings tracking with auto net balance",
+        "Category-wise expense breakdown & statistical analytics",
+        "Local offline storage & secure cloud sync",
+        "Unlimited entries across all modules for 3 Months",
         "Automated monthly budgeting & alerts",
-        "Vendor & client note tags",
-        "Tax & GST summary calculation",
-        "Permanent cloud data backup",
-        "Direct developer assistance"
+        "Multi-account ledger management"
+      ],
+      "isActive": true
+    },
+    {
+      "_id": 4,
+      "name": "6 Months",
+      "code": "half_yearly",
+      "price": 449,
+      "amount": 449,
+      "duration": "6 Months",
+      "durationDays": 180,
+      "billingCycle": "half-yearly",
+      "badge": "Best Value",
+      "isPopular": false,
+      "canApply": true,
+      "description": "Full ledger & insights access for 6 months at ₹449",
+      "features": [
+        "Date-wise filtered Excel download (Daily, Monthly & Yearly calculated reports)",
+        "Daily, Monthly & Yearly financial report analytics & calculated summaries",
+        "Daily Income, Expense, Petrol & Savings tracking with auto net balance",
+        "Category-wise expense breakdown & statistical analytics",
+        "Local offline storage & secure cloud sync",
+        "Unlimited entries across all modules for 6 Months",
+        "Automated monthly budgeting & alerts",
+        "Multi-account ledger management",
+        "Priority cloud sync & direct developer assistance"
       ],
       "isActive": true
     }
@@ -1534,48 +1552,104 @@ Success Response (200 OK):
 }
 
 
-[8.4] GET MY SUBSCRIPTION
+[8.4] GET MY SUBSCRIPTION (WITH EXPIRY & OVERDUE POPUP SUPPORT)
 Endpoint : GET /api/subscription/my-subscription   (Protected)
-Description: Returns user's currently active subscription. For new users with no prior subscription, automatically grants and returns their 7-Day Free Plan.
+Description: Returns user's currently active subscription along with remaining days, overdue/expiry warning popup helper fields, and populated user foreign key at the end (user: { _id, ownerName }).
 
-Success Response (200 OK):
+Success Response (200 OK) - Active Plan:
 {
   "success": true,
   "data": {
     "_id": 1,
     "planId": 1,
-    "planName": "Free",
-    "originalAmount": 0,
-    "discountPercentage": 0,
-    "discountAmount": 0,
+    "planName": "Free Trial",
+    "price": 0,
     "amount": 0,
-    "couponCode": "",
     "paymentMethod": "free",
     "paymentStatus": "not_required",
     "status": "active",
-    "startDate": "17-11-2026",
-    "endDate": "24-11-2026",
-    "remainingDays": 7
+    "startDate": "23-11-2026 05:30 AM",
+    "endDate": "30-11-2026 05:30 AM",
+    "remainingDays": 7,
+    "isExpiringSoon": false,
+    "isExpired": false,
+    "isOverdue": false,
+    "showPopup": false,
+    "popupType": null,
+    "popupTitle": null,
+    "popupMessage": null,
+    "user": {
+      "_id": 3,
+      "ownerName": "yash ranpura"
+    }
+  }
+}
+
+Success Response (200 OK) - When Plan Is Overdue Soon (Remaining Days <= 2):
+{
+  "success": true,
+  "data": {
+    "_id": 1,
+    "planId": 1,
+    "planName": "Free Trial",
+    "price": 0,
+    "amount": 0,
+    "status": "active",
+    "remainingDays": 2,
+    "isExpiringSoon": true,
+    "isExpired": false,
+    "isOverdue": false,
+    "showPopup": true,
+    "popupType": "warning",
+    "popupTitle": "Plan Expiring Soon",
+    "popupMessage": "Your Free Trial plan will overdue soon! Only 2 days remaining. Renew now to avoid any interruption.",
+    "user": {
+      "_id": 3,
+      "ownerName": "yash ranpura"
+    }
+  }
+}
+
+Success Response (200 OK) - When Plan Is Expired / Overdue:
+{
+  "success": true,
+  "data": {
+    "_id": 1,
+    "planId": 1,
+    "planName": "Free Trial",
+    "price": 0,
+    "amount": 0,
+    "status": "expired",
+    "remainingDays": 0,
+    "isExpiringSoon": false,
+    "isExpired": true,
+    "isOverdue": true,
+    "showPopup": true,
+    "popupType": "expired",
+    "popupTitle": "Plan Expired",
+    "popupMessage": "Your Free Trial plan validity has expired. Please renew or upgrade your plan to continue using all features.",
+    "user": {
+      "_id": 3,
+      "ownerName": "yash ranpura"
+    }
   }
 }
 
 
-[8.5] PURCHASE / SUBSCRIBE TO A PLAN (WITH COUPON SUPPORT)
+[8.5] PURCHASE / SUBSCRIBE TO A PLAN
 Endpoint : POST /api/subscription/purchase   (Protected)
 Headers  : Content-Type: application/json
 
 Request Body Fields:
-  - planId             : number | string (required) -> Plan ID (e.g. 2, "pro", "Pro")
-  - paymentMethod      : string          (optional) -> "cash", "upi", "card", "online" (default: "cash")
-  - couponCode / coupon: string          (optional) -> e.g. "ROJMEL20" (calculates discount and subtracts from price)
-  - discountPercentage : number          (optional) -> e.g. 20 (direct discount % override)
-  - notes              : string          (optional) -> Additional purchase note
+  - planId        : number | string (required) -> Plan ID (1: Free Trial, 2: Monthly, 3: 3 Months, 4: 6 Months)
+  - paymentMethod : string          (optional) -> "cash", "upi", "card", "online", "free" (default: "cash")
+  - autoActivate  : boolean         (optional) -> If true, automatically activates the subscription
 
-Request Body Example:
+Request Body Example (Monthly Plan):
 {
   "planId": 2,
   "paymentMethod": "upi",
-  "couponCode": "ROJMEL20"
+  "autoActivate": true
 }
 
 Success Response (201 Created):
@@ -1583,19 +1657,20 @@ Success Response (201 Created):
   "success": true,
   "message": "Subscription request submitted successfully",
   "data": {
-    "_id": 9,
+    "_id": 8,
     "planId": 2,
-    "planName": "Pro",
-    "originalAmount": 999,
-    "discountPercentage": 20,
-    "discountAmount": 200,
-    "amount": 799,
-    "couponCode": "ROJMEL20",
+    "planName": "Monthly",
+    "price": 69,
+    "amount": 69,
     "paymentMethod": "upi",
-    "paymentStatus": "pending",
-    "status": "pending",
-    "startDate": "17-11-2026",
-    "endDate": "17-11-2027"
+    "paymentStatus": "paid",
+    "status": "active",
+    "startDate": "23-11-2026 05:30 AM",
+    "endDate": "23-12-2026 05:30 AM",
+    "user": {
+      "_id": 3,
+      "ownerName": "yash ranpura"
+    }
   }
 }
 
@@ -1618,17 +1693,18 @@ Success Response (200 OK):
     {
       "_id": 1,
       "planId": 1,
-      "planName": "Free",
-      "originalAmount": 0,
-      "discountPercentage": 0,
-      "discountAmount": 0,
+      "planName": "Free Trial",
+      "price": 0,
       "amount": 0,
-      "couponCode": "",
       "paymentMethod": "free",
       "paymentStatus": "not_required",
       "status": "active",
-      "startDate": "17-11-2026",
-      "endDate": "24-11-2026"
+      "startDate": "23-11-2026 05:30 AM",
+      "endDate": "30-11-2026 05:30 AM",
+      "user": {
+        "_id": 3,
+        "ownerName": "yash ranpura"
+      }
     }
   ]
 }
@@ -1641,15 +1717,20 @@ Description: Marks a pending subscription as paid and activates it.
 Success Response (200 OK):
 {
   "success": true,
-  "message": "Subscription for Pro has been activated successfully",
+  "message": "Subscription for Monthly has been activated successfully",
   "data": {
     "_id": 9,
     "planId": 2,
-    "planName": "Pro",
-    "amount": 799,
+    "planName": "Monthly",
+    "price": 69,
+    "amount": 69,
     "paymentMethod": "upi",
     "paymentStatus": "paid",
-    "status": "active"
+    "status": "active",
+    "user": {
+      "_id": 3,
+      "ownerName": "yash ranpura"
+    }
   }
 }
 
@@ -1774,10 +1855,157 @@ Success Response (200 OK):
 
 
 ================================================================================
-10. ERROR RESPONSES
+10. CONTACT US APIs (/api/contact-us)
 ================================================================================
 
-[10.1] ROUTE NOT FOUND (404 Not Found)
+[10.1] SUBMIT CONTACT US INQUIRY
+Endpoint : POST /api/contact-us   (Public, also accessible at POST /contact-us)
+Headers  : Content-Type: application/json (or multipart/form-data)
+
+Request Body Fields:
+  - fullName               : string  (required) -> "Your full name" (e.g. "Yash Ranpura")
+  - email                  : string  (required) -> "you@example.com"
+  - mobileNumber           : string  (required) -> 10-digit mobile number (e.g. "9737126164")
+  - message                : string  (required) -> "How can we help you?"
+  - interestedToJoinRojmel : string  (optional) -> "Yes" or "No" (default: "Yes")
+
+Aliases Accepted:
+  - name                   : alias for fullName
+  - emailAddress           : alias for email
+  - mobile / phone         : alias for mobileNumber
+  - isInterestedToJoin     : boolean (true / false)
+
+Request Body Example:
+{
+  "fullName": "Yash Ranpura",
+  "email": "yashranpura3@gmail.com",
+  "mobileNumber": "9737126164",
+  "message": "Hello, I want to know more about Rojmel ledger features and integration.",
+  "interestedToJoinRojmel": "Yes"
+}
+
+Success Response (201 Created):
+{
+  "success": true,
+  "message": "Thank you for reaching out! Your message has been submitted successfully.",
+  "data": {
+    "_id": 1,
+    "fullName": "Yash Ranpura",
+    "email": "yashranpura3@gmail.com",
+    "mobileNumber": "9737126164",
+    "message": "Hello, I want to know more about Rojmel ledger features and integration.",
+    "interestedToJoinRojmel": "Yes",
+    "status": "pending",
+    "createdAt": "23-11-2026 02:00 PM",
+    "updatedAt": "23-11-2026 02:00 PM"
+  }
+}
+
+Validation Error Response (400 Bad Request):
+{
+  "success": false,
+  "message": "Full name is required"
+}
+
+
+[10.2] GET ALL CONTACT US INQUIRIES
+Endpoint : GET /api/contact-us   (Public / Admin)
+Query Parameters (Optional):
+  - page                   : number  (optional, default: 1)
+  - item_per_page / limit  : number  (optional, default: 20)
+  - search                 : string  (optional) -> Search by name, email, mobile, or message
+  - status                 : string  (optional) -> "pending", "contacted", "resolved", "closed"
+  - interestedToJoinRojmel : string  (optional) -> "Yes" or "No"
+  - sortBy                 : string  (optional, default: "_id")
+  - order                  : string  (optional, default: "desc")
+
+Success Response (200 OK):
+{
+  "success": true,
+  "pagination": {
+    "total_items": 1,
+    "total_page": 1,
+    "current_page": 1,
+    "item_per_page": 20,
+    "has_more": false
+  },
+  "data": [
+    {
+      "_id": 1,
+      "fullName": "Yash Ranpura",
+      "email": "yashranpura3@gmail.com",
+      "mobileNumber": "9737126164",
+      "message": "Hello, I want to know more about Rojmel ledger features and integration.",
+      "interestedToJoinRojmel": "Yes",
+      "status": "pending",
+      "createdAt": "23-11-2026 02:00 PM",
+      "updatedAt": "23-11-2026 02:00 PM"
+    }
+  ]
+}
+
+
+[10.3] GET SINGLE CONTACT US INQUIRY BY ID
+Endpoint : GET /api/contact-us/:id   (e.g., /api/contact-us/1)
+
+Success Response (200 OK):
+{
+  "success": true,
+  "data": {
+    "_id": 1,
+    "fullName": "Yash Ranpura",
+    "email": "yashranpura3@gmail.com",
+    "mobileNumber": "9737126164",
+    "message": "Hello, I want to know more about Rojmel ledger features and integration.",
+    "interestedToJoinRojmel": "Yes",
+    "status": "pending",
+    "createdAt": "23-11-2026 02:00 PM",
+    "updatedAt": "23-11-2026 02:00 PM"
+  }
+}
+
+
+[10.4] UPDATE INQUIRY STATUS
+Endpoint : PATCH /api/contact-us/:id   (e.g., /api/contact-us/1)
+Request Body:
+{
+  "status": "contacted"
+}
+(Allowed values: "pending", "contacted", "resolved", "closed")
+
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "Contact inquiry status updated successfully",
+  "data": {
+    "_id": 1,
+    "fullName": "Yash Ranpura",
+    "email": "yashranpura3@gmail.com",
+    "mobileNumber": "9737126164",
+    "message": "Hello, I want to know more about Rojmel ledger features and integration.",
+    "interestedToJoinRojmel": "Yes",
+    "status": "contacted",
+    "createdAt": "23-11-2026 02:00 PM",
+    "updatedAt": "23-11-2026 02:05 PM"
+  }
+}
+
+
+[10.5] DELETE CONTACT US INQUIRY
+Endpoint : DELETE /api/contact-us/:id   (e.g., /api/contact-us/1)
+
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "Contact inquiry deleted successfully"
+}
+
+
+================================================================================
+11. ERROR RESPONSES
+================================================================================
+
+[11.1] ROUTE NOT FOUND (404 Not Found)
 When an invalid or unknown URL is requested:
 Status: 404
 {

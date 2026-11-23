@@ -15,6 +15,7 @@ const subscriptionRoutes = require('./routes/subscriptionRoutes');
 const dayByDayRoutes = require('./routes/dayByDayRoutes');
 const authRoutes = require('./routes/authRoutes');
 const adminRoutes = require('./routes/adminRoutes');
+const contactUsRoutes = require('./routes/contactUsRoutes');
 const { notFound, errorHandler } = require('./middleware/errorHandler');
 const { formatDatesRecursively } = require('./utils/dateHelper');
 
@@ -114,6 +115,7 @@ const apiEndpointsHandler = (req, res) => {
       petrolStats: '/api/petrol/stats/summary',
       savingsStats: '/api/savings/stats/summary',
       dayByDayStats: '/api/day-by-day/stats/summary',
+      contactUs: '/api/contact-us',
     },
   });
 };
@@ -136,6 +138,9 @@ app.use('/api/subscription', subscriptionRoutes);
 app.use('/api/subscriptions', subscriptionRoutes);
 app.use('/api/day-by-day', dayByDayRoutes);
 app.use('/api/daybyday', dayByDayRoutes);
+app.use('/api/contact-us', contactUsRoutes);
+app.use('/contact-us', contactUsRoutes);
+app.use('/api/contact', contactUsRoutes);
 
 // Error Handling Middlewares
 app.use(notFound);

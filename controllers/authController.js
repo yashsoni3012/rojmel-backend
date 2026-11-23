@@ -26,6 +26,9 @@ const sendTokenResponse = (user, statusCode, res, message) => {
     message,
     data: {
       _id: user._id,
+      userId: user._id,
+      username: user.username || user.name || user.ownerName || '',
+      userName: user.name || user.ownerName || user.username || '',
       ownerName: user.ownerName,
       name: user.name || user.ownerName,
       email: user.email,
@@ -611,6 +614,9 @@ const getProfile = async (req, res) => {
       message: 'Profile fetched successfully',
       data: {
         _id: user._id,
+        userId: user._id,
+        username: user.username || user.name || user.ownerName || '',
+        userName: user.name || user.ownerName || user.username || '',
         ownerName: user.ownerName || user.name || '',
         name: user.name || user.ownerName || '',
         email: user.email,
@@ -676,6 +682,9 @@ const updateProfile = async (req, res) => {
       message: 'Profile updated successfully',
       data: {
         _id: user._id,
+        userId: user._id,
+        username: user.username || user.name || user.ownerName || '',
+        userName: user.name || user.ownerName || user.username || '',
         ownerName: user.ownerName,
         name: user.name,
         email: user.email,

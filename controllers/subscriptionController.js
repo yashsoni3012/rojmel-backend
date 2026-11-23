@@ -27,11 +27,16 @@ const resolveUserId = async (req) => {
 
 /**
  * Resolves a plan by numeric ID, string code, or name (with backward-compatible mappings)
+ * The 4 simplified plans:
+ * 1. Free Trial (7 Days)
+ * 2. Monthly (₹69 / 30 Days)
+ * 3. 3 Months (₹149 / 90 Days)
+ * 4. 6 Months (₹449 / 180 Days)
  */
 const resolvePlan = async (planIdentifier) => {
   if (!planIdentifier && planIdentifier !== 0) return null;
 
-  // Make sure default 3 plans and coupons are in database
+  // Make sure default 4 plans and coupons are in database
   await SubscriptionPlan.seedDefaultPlans();
   await Coupon.seedDefaultCoupons();
 
@@ -40,9 +45,9 @@ const resolvePlan = async (planIdentifier) => {
   if (!isNaN(numId)) {
     const plan = await SubscriptionPlan.findById(numId);
     if (plan) return plan;
-    // Fallback for legacy IDs > 3
-    if (numId === 4 || numId === 5) {
-      return await SubscriptionPlan.findById(3); // Map to Premium
+    // Fallback for legacy IDs > 4
+    if (numId === 5) {
+      return await SubscriptionPlan.findById(4);
     }
   }
 
@@ -50,15 +55,22 @@ const resolvePlan = async (planIdentifier) => {
   if (typeof planIdentifier === 'string') {
     const trimmed = planIdentifier.trim().toLowerCase();
 
-    // Map legacy names or codes to the 3 plans
-    if (['free', 'free_trial', 'starter', 'starter free', 'trial', 'free trial'].includes(trimmed)) {
+    // Map legacy names or codes to the 4 plans:
+    // 1. Free Trial
+    if (['free', 'free_trial', 'starter', 'starter free', 'trial', 'free trial', '7 days free trial', '7 days trial'].includes(trimmed)) {
       return await SubscriptionPlan.findOne({ code: 'free' });
     }
-    if (['pro', 'monthly', 'quarterly', 'pro ledger'].includes(trimmed)) {
-      return await SubscriptionPlan.findOne({ code: 'pro' });
+    // 2. Monthly (₹69)
+    if (['monthly', '1_month', '1 month', '1month', 'pro', 'month', '69'].includes(trimmed)) {
+      return await SubscriptionPlan.findOne({ code: 'monthly' });
     }
-    if (['premium', 'half_yearly', 'yearly', 'business elite', 'vip', 'lifetime vip'].includes(trimmed)) {
-      return await SubscriptionPlan.findOne({ code: 'premium' });
+    // 3. 3 Months (₹149)
+    if (['quarterly', '3_months', '3 months', '3months', '3 month', '149'].includes(trimmed)) {
+      return await SubscriptionPlan.findOne({ code: 'quarterly' });
+    }
+    // 4. 6 Months (₹449)
+    if (['half_yearly', 'half-yearly', '6_months', '6 months', '6months', '6 month', 'premium', 'yearly', '449'].includes(trimmed)) {
+      return await SubscriptionPlan.findOne({ code: 'half_yearly' });
     }
 
     const regex = new RegExp(`^${trimmed}$`, 'i');
@@ -71,122 +83,66 @@ const resolvePlan = async (planIdentifier) => {
   return null;
 };
 
-// @desc    Get all 3 subscription plans (Free, Pro, Premium)
-//          Supports dynamic discount percentage via query params:
-//          ?discount=20 or ?discountPercentage=25 or ?coupon=ROJMEL20
+// @desc    Get all 4 simplified subscription plans:
+//          1. Free Trial: ₹0 (7 Days - only once can apply)
+//          2. Monthly: ₹69 (1 Month)
+//          3. 3 Months: ₹149 (3 Months)
+//          4. 6 Months: ₹449 (6 Months)
 // @route   GET /api/subscription/plans
 // @access  Public / Protected
 const getPlans = async (req, res) => {
   try {
     await SubscriptionPlan.seedDefaultPlans();
-    await Coupon.seedDefaultCoupons();
 
-    const { discount, discountPercentage, discountPercent, coupon, couponCode } = req.query;
-
-    let appliedDiscountPct = null;
-    let appliedCouponCode = null;
-
-    // 1. Check if a coupon code was passed
-    const rawCoupon = couponCode || coupon;
-    let appliedCouponObj = null;
-    if (rawCoupon && String(rawCoupon).trim() !== '') {
-      const codeStr = String(rawCoupon).trim().toUpperCase();
-      appliedCouponObj = await Coupon.findOne({ code: codeStr, isActive: true });
-      if (appliedCouponObj) {
-        appliedDiscountPct = appliedCouponObj.discountPercentage;
-        appliedCouponCode = appliedCouponObj.code;
+    // Check if logged in user has already used the 7-day Free Trial
+    let hasUsedFreeTrial = false;
+    try {
+      const userId = await resolveUserId(req);
+      if (userId) {
+        const used = await Subscription.findOne({
+          user: userId,
+          $or: [
+            { plan: 1 },
+            { amount: 0 },
+            { paymentMethod: 'free' },
+            { planName: /free/i },
+            { planName: /trial/i },
+          ],
+        });
+        if (used) hasUsedFreeTrial = true;
       }
-    }
-
-    // 2. Direct discount percentage query overrides or sets discount %
-    const rawDiscount = discountPercentage ?? discountPercent ?? discount;
-    if (rawDiscount !== undefined && rawDiscount !== null && rawDiscount !== '') {
-      const parsedPct = parseFloat(rawDiscount);
-      if (!isNaN(parsedPct) && parsedPct >= 0 && parsedPct <= 100) {
-        appliedDiscountPct = parsedPct;
-      }
-    }
+    } catch (_) {}
 
     const plans = await SubscriptionPlan.find({ isActive: true }).sort({ _id: 1 }).lean();
 
-    // Calculate discounted amount dynamically
     const formattedPlans = plans.map((plan) => {
-      const orig = Number(plan.originalAmount !== undefined ? plan.originalAmount : plan.amount) || 0;
-      
-      // Determine discount % to apply: query override or plan's own default discount
-      let pct = appliedDiscountPct !== null ? appliedDiscountPct : (Number(plan.discountPercentage) || 0);
-      let discAmt = plan.discountAmount !== undefined ? plan.discountAmount : Math.round((orig * pct) / 100);
-      let finalAmt = plan.amount !== undefined ? plan.amount : Math.max(0, orig - discAmt);
-
-      if (appliedCouponObj) {
-        const cCode = appliedCouponObj.code;
-        if (cCode === 'ROJMEL20' || appliedCouponObj.targetPlan === 'pro') {
-          if (plan.code === 'pro' || plan._id === 2 || orig === 129) {
-            discAmt = 30;
-            finalAmt = 99;
-            pct = 23;
-          }
-        } else if (cCode === 'SPECIAL30' || cCode === 'SPECIAL20' || appliedCouponObj.targetPlan === 'premium') {
-          if (plan.code === 'premium' || plan._id === 3 || orig === 1299) {
-            discAmt = 300;
-            finalAmt = 999;
-            pct = 23;
-          }
-        } else if (appliedCouponObj.discountAmount > 0) {
-          discAmt = Math.min(orig, appliedCouponObj.discountAmount);
-          finalAmt = Math.max(0, orig - discAmt);
-          pct = appliedCouponObj.discountPercentage || Math.round((discAmt / orig) * 100);
-        } else {
-          discAmt = Math.round((orig * pct) / 100);
-          finalAmt = Math.max(0, orig - discAmt);
-        }
-      } else if (appliedDiscountPct !== null) {
-        discAmt = Math.round((orig * appliedDiscountPct) / 100);
-        finalAmt = Math.max(0, orig - discAmt);
-      }
-
-      // Free plan always stays 0
-      if (orig === 0 || plan.code === 'free') {
-        pct = 0;
-        discAmt = 0;
-        finalAmt = 0;
-      }
+      const isFree = plan.code === 'free' || plan._id === 1 || plan.price === 0;
+      const cleanPrice = Number(plan.price !== undefined ? plan.price : plan.amount) || 0;
 
       return {
         _id: plan._id,
         name: plan.name,
         code: plan.code,
-        originalAmount: orig,
-        discountPercentage: pct,
-        discountAmount: discAmt,
-        amount: finalAmt,
-        price: finalAmt,
+        price: cleanPrice,
+        amount: cleanPrice,
         duration: plan.duration,
         durationDays: plan.durationDays,
         billingCycle: plan.billingCycle,
         badge: plan.badge,
         isPopular: plan.isPopular,
-        couponCode: appliedCouponCode || plan.couponCode || '',
+        canApply: isFree ? !hasUsedFreeTrial : true,
+        trialAlreadyUsed: isFree ? hasUsedFreeTrial : undefined,
         description: plan.description,
         features: plan.features,
         isActive: plan.isActive,
       };
     });
 
-    const response = {
+    res.status(200).json({
       success: true,
       count: formattedPlans.length,
       data: formattedPlans,
-    };
-
-    if (appliedDiscountPct !== null) {
-      response.discountPercentageApplied = appliedDiscountPct;
-    }
-    if (appliedCouponCode) {
-      response.couponApplied = appliedCouponCode;
-    }
-
-    res.status(200).json(response);
+    });
   } catch (error) {
     res.status(500).json({
       success: false,
@@ -294,21 +250,6 @@ const applyCoupon = async (req, res) => {
       pct = 0;
       discAmt = 0;
       finalAmt = 0;
-    } else if (codeStr === 'ROJMEL20' || foundCoupon.targetPlan === 'pro') {
-      // Pro plan coupon: Pro price becomes 99 (Original 129 - 30 discount)
-      discAmt = 30;
-      finalAmt = 99;
-      pct = 23;
-    } else if (codeStr === 'SPECIAL99') {
-      // Special ₹99 yearly coupon if applied
-      discAmt = 1200;
-      finalAmt = 99;
-      pct = 92;
-    } else if (codeStr === 'SPECIAL30' || codeStr === 'SPECIAL20' || foundCoupon.targetPlan === 'premium') {
-      // Premium plan coupon: Premium price becomes 999 (Original 1299 - 300 discount)
-      discAmt = 300;
-      finalAmt = 999;
-      pct = 23;
     } else if (foundCoupon.discountAmount && foundCoupon.discountAmount > 0) {
       discAmt = Math.min(orig, foundCoupon.discountAmount);
       finalAmt = Math.max(0, orig - discAmt);
@@ -407,6 +348,55 @@ const createCoupon = async (req, res) => {
   }
 };
 
+/**
+ * Helper to build standardized user summary with only userId (_id) and ownerName
+ */
+const buildUserSummary = (userData, fallbackId) => {
+  if (!userData && fallbackId === undefined) return null;
+  const u = (userData && typeof userData === 'object') ? userData : {};
+  const effectiveId = u._id !== undefined ? u._id : fallbackId;
+  const effectiveOwnerName = u.ownerName || u.name || '';
+  return {
+    _id: effectiveId,
+    ownerName: effectiveOwnerName,
+  };
+};
+
+/**
+ * Computes warning / overdue pop-up data for frontend modals
+ */
+const computePlanWarning = (status, remainingDays, planName) => {
+  const isExpired = status === 'expired' || remainingDays === 0;
+  const isExpiringSoon = !isExpired && remainingDays <= 2;
+  const isOverdue = isExpired;
+  const showPopup = isExpired || isExpiringSoon;
+
+  let popupType = null;
+  let popupTitle = null;
+  let popupMessage = null;
+
+  if (isExpired) {
+    popupType = 'expired';
+    popupTitle = 'Plan Expired';
+    popupMessage = `Your ${planName || 'subscription'} plan validity has expired. Please renew or upgrade your plan to continue using all features.`;
+  } else if (isExpiringSoon) {
+    popupType = 'warning';
+    popupTitle = 'Plan Expiring Soon';
+    popupMessage = `Your ${planName || 'subscription'} plan will overdue soon! Only ${remainingDays} day${remainingDays === 1 ? '' : 's'} remaining. Renew now to avoid any interruption.`;
+  }
+
+  return {
+    remainingDays,
+    isExpiringSoon,
+    isExpired,
+    isOverdue,
+    showPopup,
+    popupType,
+    popupTitle,
+    popupMessage,
+  };
+};
+
 // @desc    Get active/current subscription of logged-in user
 // @route   GET /api/subscription/my-subscription
 // @access  Protected
@@ -420,6 +410,11 @@ const getMySubscription = async (req, res) => {
       });
     }
 
+    const currentUser = await User.findById(userId)
+      .select('_id ownerName name')
+      .lean();
+    const userSummary = buildUserSummary(currentUser, userId);
+
     const now = new Date();
 
     // 1. Find active subscription that has not expired
@@ -427,7 +422,10 @@ const getMySubscription = async (req, res) => {
       user: userId,
       status: 'active',
       endDate: { $gte: now },
-    }).sort({ endDate: -1 });
+    })
+      .sort({ endDate: -1 })
+      .populate('user', '_id ownerName name')
+      .populate('plan', 'name code duration durationDays');
 
     // 2. If no active sub found, check if user ever had any subscription
     if (!activeSub) {
@@ -438,7 +436,7 @@ const getMySubscription = async (req, res) => {
         await SubscriptionPlan.seedDefaultPlans();
         const freePlan = (await SubscriptionPlan.findOne({ code: 'free' })) || {
           _id: 1,
-          name: 'Free',
+          name: 'Free Trial',
           amount: 0,
           originalAmount: 0,
           durationDays: 7,
@@ -461,30 +459,37 @@ const getMySubscription = async (req, res) => {
           status: 'active',
           startDate,
           endDate,
-          notes: 'Automatic 7-day Free access for new user',
+          notes: 'Automatic 7-day Free access for new user (single-use trial)',
         });
       } else {
         // Return latest expired or pending subscription
-        const latestSub = await Subscription.findOne({ user: userId }).sort({ _id: -1 });
+        const latestSub = await Subscription.findOne({ user: userId })
+          .sort({ _id: -1 })
+          .populate('user', '_id ownerName name')
+          .populate('plan', 'name code duration durationDays');
+
         if (latestSub) {
           const subObj = latestSub.toJSON();
+          const warning = computePlanWarning('expired', 0, subObj.planName);
+          const cleanPrice = Number(subObj.price !== undefined ? subObj.price : subObj.amount) || 0;
+          const populatedUser = (latestSub.user && typeof latestSub.user === 'object') ? latestSub.user : userSummary;
+          const uSummary = buildUserSummary(populatedUser, userId);
+
           return res.status(200).json({
             success: true,
             data: {
               _id: latestSub._id,
-              planId: latestSub.plan,
+              planId: latestSub.plan ? (latestSub.plan._id || latestSub.plan) : undefined,
               planName: subObj.planName,
-              originalAmount: latestSub.originalAmount || subObj.amount,
-              discountPercentage: latestSub.discountPercentage || 0,
-              discountAmount: latestSub.discountAmount || 0,
-              amount: subObj.amount,
-              couponCode: latestSub.couponCode || '',
+              price: cleanPrice,
+              amount: cleanPrice,
               paymentMethod: subObj.paymentMethod,
               paymentStatus: subObj.paymentStatus,
-              status: subObj.status,
+              status: 'expired',
               startDate: subObj.startDate,
               endDate: subObj.endDate,
-              remainingDays: 0,
+              ...warning,
+              user: uSummary,
             },
           });
         }
@@ -504,23 +509,26 @@ const getMySubscription = async (req, res) => {
       Math.ceil((new Date(activeSub.endDate) - now) / (1000 * 60 * 60 * 24))
     );
 
+    const warning = computePlanWarning(activeSub.status, remainingDays, subObj.planName);
+    const cleanPrice = Number(activeSub.price !== undefined ? activeSub.price : subObj.amount) || 0;
+    const populatedUser = (activeSub.user && typeof activeSub.user === 'object') ? activeSub.user : userSummary;
+    const uSummary = buildUserSummary(populatedUser, userId);
+
     res.status(200).json({
       success: true,
       data: {
         _id: activeSub._id,
-        planId: activeSub.plan,
+        planId: activeSub.plan ? (activeSub.plan._id || activeSub.plan) : undefined,
         planName: subObj.planName,
-        originalAmount: activeSub.originalAmount !== undefined ? activeSub.originalAmount : subObj.amount,
-        discountPercentage: activeSub.discountPercentage || 0,
-        discountAmount: activeSub.discountAmount || 0,
-        amount: subObj.amount,
-        couponCode: activeSub.couponCode || '',
+        price: cleanPrice,
+        amount: cleanPrice,
         paymentMethod: subObj.paymentMethod,
         paymentStatus: subObj.paymentStatus,
-        status: subObj.status,
+        status: activeSub.status,
         startDate: subObj.startDate,
         endDate: subObj.endDate,
-        remainingDays,
+        ...warning,
+        user: uSummary,
       },
     });
   } catch (error) {
@@ -532,7 +540,7 @@ const getMySubscription = async (req, res) => {
   }
 };
 
-// @desc    Purchase a subscription plan (with optional couponCode or discountPercentage)
+// @desc    Purchase / Subscribe to a plan
 // @route   POST /api/subscription/purchase
 // @access  Protected
 const purchaseSubscription = async (req, res) => {
@@ -545,15 +553,16 @@ const purchaseSubscription = async (req, res) => {
       });
     }
 
+    const currentUser = await User.findById(userId)
+      .select('_id ownerName name')
+      .lean();
+    const userSummary = buildUserSummary(currentUser, userId);
+
     const {
       planId,
       plan_id,
       planName,
       paymentMethod = 'cash',
-      couponCode,
-      coupon,
-      discountPercentage,
-      discount,
       notes,
       autoActivate,
     } = req.body || {};
@@ -576,84 +585,31 @@ const purchaseSubscription = async (req, res) => {
 
     const method = String(paymentMethod).toLowerCase().trim();
     const now = new Date();
-    const durationDays = plan.durationDays || 365;
+    const durationDays = plan.durationDays || 30;
     const startDate = now;
     const endDate = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000);
 
-    // Calculate pricing with coupon or discount
-    const orig = Number(plan.originalAmount !== undefined ? plan.originalAmount : plan.amount) || 0;
-    let appliedPct = Number(plan.discountPercentage) || 0;
-    let appliedCode = plan.couponCode || '';
-    let discAmt = 0;
-    let finalAmount = orig;
-
-    // Check if user passed a coupon code
-    const inputCoupon = couponCode || coupon;
-    if (inputCoupon && String(inputCoupon).trim() !== '') {
-      const codeUpper = String(inputCoupon).trim().toUpperCase();
-      const foundCoupon = await Coupon.findOne({ code: codeUpper, isActive: true });
-      if (foundCoupon) {
-        appliedCode = foundCoupon.code;
-        if (codeUpper === 'ROJMEL20' || foundCoupon.targetPlan === 'pro') {
-          discAmt = 30;
-          finalAmount = 99;
-          appliedPct = 23;
-        } else if (codeUpper === 'SPECIAL99') {
-          discAmt = 1200;
-          finalAmount = 99;
-          appliedPct = 92;
-        } else if (codeUpper === 'SPECIAL30' || codeUpper === 'SPECIAL20' || foundCoupon.targetPlan === 'premium') {
-          discAmt = 300;
-          finalAmount = 999;
-          appliedPct = 23;
-        } else if (foundCoupon.discountAmount && foundCoupon.discountAmount > 0) {
-          discAmt = Math.min(orig, foundCoupon.discountAmount);
-          finalAmount = Math.max(0, orig - discAmt);
-          appliedPct = foundCoupon.discountPercentage || Math.round((discAmt / orig) * 100);
-        } else {
-          appliedPct = foundCoupon.discountPercentage;
-          discAmt = Math.round((orig * appliedPct) / 100);
-          finalAmount = Math.max(0, orig - discAmt);
-        }
-      } else {
-        return res.status(400).json({
-          success: false,
-          message: `Invalid or expired coupon code: ${inputCoupon}`,
-        });
-      }
-    } else if (inputDisc !== undefined && inputDisc !== null && inputDisc !== '') {
-      // Direct discount % in purchase body overrides
-      const parsed = parseFloat(inputDisc);
-      if (!isNaN(parsed) && parsed >= 0 && parsed <= 100) {
-        appliedPct = parsed;
-        discAmt = Math.round((orig * appliedPct) / 100);
-        finalAmount = Math.max(0, orig - discAmt);
-      }
-    } else {
-      discAmt = plan.discountAmount !== undefined ? plan.discountAmount : Math.round((orig * appliedPct) / 100);
-      finalAmount = plan.amount !== undefined ? plan.amount : Math.max(0, orig - discAmt);
-    }
-
-    // Free plan always stays 0
-    if (orig === 0 || plan.code === 'free') {
-      appliedPct = 0;
-      discAmt = 0;
-      finalAmount = 0;
-    }
+    const finalAmount = Number(plan.price !== undefined ? plan.price : plan.amount) || 0;
 
     let status = 'pending';
     let paymentStatus = 'pending';
 
-    // If Free plan
-    if (finalAmount === 0 || plan.code === 'free') {
+    // If Free Trial plan (7 days trial - only once can apply)
+    if (finalAmount === 0 || plan.code === 'free' || plan._id === 1) {
       const alreadyUsed = await Subscription.findOne({
         user: userId,
-        plan: plan._id,
+        $or: [
+          { plan: 1 },
+          { amount: 0 },
+          { paymentMethod: 'free' },
+          { planName: /free/i },
+          { planName: /trial/i },
+        ],
       });
       if (alreadyUsed) {
         return res.status(400).json({
           success: false,
-          message: 'You have already used your Free plan. Please choose Pro or Premium.',
+          message: 'You have already used your 7-Day Free Trial. It can be applied only once. Please choose a paid plan: Monthly (₹69), 3 Months (₹149), or 6 Months (₹449).',
         });
       }
       status = 'active';
@@ -675,17 +631,18 @@ const purchaseSubscription = async (req, res) => {
       user: userId,
       plan: plan._id,
       planName: plan.name,
-      originalAmount: orig,
-      discountPercentage: appliedPct,
-      discountAmount: discAmt,
-      couponCode: appliedCode,
+      price: finalAmount,
       amount: finalAmount,
+      originalAmount: finalAmount,
+      discountPercentage: 0,
+      discountAmount: 0,
+      couponCode: '',
       paymentMethod: method,
       paymentStatus,
       status,
       startDate,
       endDate,
-      notes: typeof notes === 'string' ? notes.trim() : `Purchase request for ${plan.name} plan via ${method}`,
+      notes: typeof notes === 'string' ? notes.trim() : `Subscription for ${plan.name} plan via ${method}`,
     });
 
     res.status(201).json({
@@ -695,16 +652,14 @@ const purchaseSubscription = async (req, res) => {
         _id: subscription._id,
         planId: plan._id,
         planName: plan.name,
-        originalAmount: orig,
-        discountPercentage: appliedPct,
-        discountAmount: discAmt,
+        price: finalAmount,
         amount: finalAmount,
-        couponCode: appliedCode || undefined,
         paymentMethod: method,
         paymentStatus,
         status,
         startDate: formatYMD(startDate),
         endDate: formatYMD(endDate),
+        user: userSummary,
       },
     });
   } catch (error) {
@@ -729,11 +684,17 @@ const getSubscriptionHistory = async (req, res) => {
       });
     }
 
+    const currentUser = await User.findById(userId)
+      .select('_id ownerName name')
+      .lean();
+    const defaultUserSummary = buildUserSummary(currentUser, userId);
+
     const now = new Date();
     const { page: currentPage, limit: itemPerPage, skip } = getPaginationParams(req.query, 20);
 
     const [history, totalItems] = await Promise.all([
       Subscription.find({ user: userId })
+        .populate('user', '_id ownerName name')
         .populate('plan', 'name code duration')
         .sort({ _id: -1 })
         .skip(skip)
@@ -746,20 +707,21 @@ const getSubscriptionHistory = async (req, res) => {
       if (st === 'active' && new Date(item.endDate) < now) {
         st = 'expired';
       }
+      const cleanPrice = Number(item.price !== undefined ? item.price : item.amount) || 0;
+      const uSummary = buildUserSummary(item.user, userId) || defaultUserSummary;
+
       return {
         _id: item._id,
         planId: item.plan ? (item.plan._id || item.plan) : undefined,
         planName: item.planName,
-        originalAmount: item.originalAmount !== undefined ? item.originalAmount : item.amount,
-        discountPercentage: item.discountPercentage || 0,
-        discountAmount: item.discountAmount || 0,
+        price: cleanPrice,
         amount: item.amount,
-        couponCode: item.couponCode || '',
         paymentMethod: item.paymentMethod,
         paymentStatus: item.paymentStatus,
         status: st,
         startDate: formatYMD(item.startDate),
         endDate: formatYMD(item.endDate),
+        user: uSummary,
       };
     });
 
@@ -792,7 +754,8 @@ const activateSubscription = async (req, res) => {
       });
     }
 
-    const subscription = await Subscription.findById(subId);
+    const subscription = await Subscription.findById(subId)
+      .populate('user', '_id ownerName name');
     if (!subscription) {
       return res.status(404).json({
         success: false,
@@ -810,10 +773,24 @@ const activateSubscription = async (req, res) => {
     subscription.paymentStatus = 'paid';
     await subscription.save();
 
+    const uSummary = buildUserSummary(subscription.user, subscription.user);
+
     res.status(200).json({
       success: true,
       message: `Subscription for ${subscription.planName} has been activated successfully`,
-      data: subscription,
+      data: {
+        _id: subscription._id,
+        planId: subscription.plan,
+        planName: subscription.planName,
+        price: subscription.price || subscription.amount,
+        amount: subscription.amount,
+        paymentMethod: subscription.paymentMethod,
+        paymentStatus: subscription.paymentStatus,
+        status: subscription.status,
+        startDate: formatYMD(subscription.startDate),
+        endDate: formatYMD(subscription.endDate),
+        user: uSummary,
+      },
     });
   } catch (error) {
     res.status(500).json({
@@ -825,6 +802,7 @@ const activateSubscription = async (req, res) => {
 };
 
 module.exports = {
+  resolvePlan,
   getPlans,
   updatePlan,
   applyCoupon,

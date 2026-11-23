@@ -87,123 +87,125 @@ const subscriptionPlanSchema = new mongoose.Schema(
   }
 );
 
-// Pre-save hook: Automatically calculate discountAmount and final amount
+// Pre-save hook: Ensure price and amount are in sync
 subscriptionPlanSchema.pre('save', function (next) {
-  if (this.originalAmount === undefined || this.originalAmount === null) {
-    this.originalAmount = this.amount || 0;
+  if (this.price === undefined || this.price === null) {
+    this.price = this.amount || 0;
   }
-  const orig = Math.max(0, Number(this.originalAmount) || 0);
-
-  if (this.discountAmount !== undefined && this.discountAmount !== null && this.discountAmount > 0) {
-    this.amount = Math.max(0, orig - this.discountAmount);
-    if (orig > 0) {
-      this.discountPercentage = Math.round((this.discountAmount / orig) * 100);
-    }
-  } else if (this.discountPercentage !== undefined && this.discountPercentage !== null && this.discountPercentage > 0) {
-    const pct = Math.min(100, Math.max(0, Number(this.discountPercentage)));
-    this.discountAmount = Math.round((orig * pct) / 100);
-    this.amount = Math.max(0, orig - this.discountAmount);
-  } else if (this.amount !== undefined && this.amount !== null && orig > this.amount) {
-    this.discountAmount = orig - this.amount;
-    this.discountPercentage = Math.round((this.discountAmount / orig) * 100);
-  } else {
-    this.discountAmount = 0;
-    this.discountPercentage = 0;
-    this.amount = orig;
+  if (this.amount === undefined || this.amount === null) {
+    this.amount = this.price || 0;
   }
-  this.price = this.amount;
   next();
 });
 
-// The 3 streamlined plans: Free, Pro, Premium
-// Pro: Original ₹129, with coupon ROJMEL20 gives ₹99
-// Premium: Original ₹1299, with coupon SPECIAL30/SPECIAL20 gives ₹999
+// The 4 clean subscription plans: 1 Free Trial + 3 Paid Plans
+// Free Trial: 7 Days (₹0 - single-use)
+// Monthly: ₹69 per month
+// 3 Months: ₹149 per 3 months
+// 6 Months: ₹449 per 6 months
 const defaultPlans = [
   {
     _id: 1,
-    name: 'Free',
+    name: 'Free Trial',
     code: 'free',
-    originalAmount: 0,
-    discountPercentage: 0,
-    discountAmount: 0,
-    amount: 0,
     price: 0,
+    amount: 0,
     duration: '7 Days',
     durationDays: 7,
     billingCycle: 'free',
     badge: '7 Days Trial',
     isPopular: false,
-    couponCode: '',
-    description: 'Essential ledger tools for individual personal use with 7 days trial',
+    description: '7 days free trial (can be applied only once)',
     features: [
-      'Daily Income & Expense logging',
-      'Basic Category tracking',
-      'Local offline storage',
-      'Standard calculations & statistics',
-      'Single device access',
+      'Date-wise filtered Excel download (Daily, Monthly & Yearly calculated reports)',
+      'Daily, Monthly & Yearly financial report analytics & calculated summaries',
+      'Daily Income, Expense, Petrol & Savings tracking with auto net balance',
+      'Category-wise expense breakdown & statistical analytics',
+      'Local offline storage & secure cloud sync',
+      'Full access for 7 days (single-use trial)',
     ],
     isActive: true,
   },
   {
     _id: 2,
-    name: 'Pro',
-    code: 'pro',
-    originalAmount: 129,
-    discountPercentage: 0,
-    discountAmount: 0,
-    amount: 129,
-    price: 129,
+    name: 'Monthly',
+    code: 'monthly',
+    price: 69,
+    amount: 69,
     duration: '1 Month',
     durationDays: 30,
     billingCycle: 'monthly',
-    badge: 'Save ₹30',
+    badge: 'Popular',
     isPopular: true,
-    couponCode: 'ROJMEL20',
-    description: 'Advanced insights and analytics for professionals at ₹129/month (Get for ₹99 with coupon ROJMEL20)',
+    description: 'Full ledger & insights access for 1 month at ₹69',
     features: [
-      'Everything in Free',
-      'Unlimited entries across all modules',
-      'Petrol & Mileage log calculator',
-      'Savings & Investment tracking',
-      'Detailed visual category analytics',
-      'Excel & PDF monthly reports',
+      'Date-wise filtered Excel download (Daily, Monthly & Yearly calculated reports)',
+      'Daily, Monthly & Yearly financial report analytics & calculated summaries',
+      'Daily Income, Expense, Petrol & Savings tracking with auto net balance',
+      'Category-wise expense breakdown & statistical analytics',
+      'Local offline storage & secure cloud sync',
+      'Unlimited entries across all modules for 1 Month',
+      'Automated monthly budgeting & alerts',
     ],
     isActive: true,
   },
   {
     _id: 3,
-    name: 'Premium',
-    code: 'premium',
-    originalAmount: 1299,
-    discountPercentage: 0,
-    discountAmount: 0,
-    amount: 1299,
-    price: 1299,
-    duration: '1 Year',
-    durationDays: 365,
-    billingCycle: 'yearly',
-    badge: 'Save ₹300',
+    name: '3 Months',
+    code: 'quarterly',
+    price: 149,
+    amount: 149,
+    duration: '3 Months',
+    durationDays: 90,
+    billingCycle: 'quarterly',
+    badge: 'Popular',
     isPopular: false,
-    couponCode: 'SPECIAL30',
-    description: 'Comprehensive financial suite with direct assistance & cloud backups at ₹1299/year (Get for ₹999 with coupon SPECIAL30)',
+    description: 'Full ledger & insights access for 3 months at ₹149',
     features: [
-      'Everything in Pro',
-      'Multi-account ledger management',
+      'Date-wise filtered Excel download (Daily, Monthly & Yearly calculated reports)',
+      'Daily, Monthly & Yearly financial report analytics & calculated summaries',
+      'Daily Income, Expense, Petrol & Savings tracking with auto net balance',
+      'Category-wise expense breakdown & statistical analytics',
+      'Local offline storage & secure cloud sync',
+      'Unlimited entries across all modules for 3 Months',
       'Automated monthly budgeting & alerts',
-      'Vendor & client note tags',
-      'Tax & GST summary calculation',
-      'Permanent cloud data backup',
-      'Direct developer assistance',
+      'Multi-account ledger management',
+    ],
+    isActive: true,
+  },
+  {
+    _id: 4,
+    name: '6 Months',
+    code: 'half_yearly',
+    price: 449,
+    amount: 449,
+    duration: '6 Months',
+    durationDays: 180,
+    billingCycle: 'half-yearly',
+    badge: 'Best Value',
+    isPopular: false,
+    description: 'Full ledger & insights access for 6 months at ₹449',
+    features: [
+      'Date-wise filtered Excel download (Daily, Monthly & Yearly calculated reports)',
+      'Daily, Monthly & Yearly financial report analytics & calculated summaries',
+      'Daily Income, Expense, Petrol & Savings tracking with auto net balance',
+      'Category-wise expense breakdown & statistical analytics',
+      'Local offline storage & secure cloud sync',
+      'Unlimited entries across all modules for 6 Months',
+      'Automated monthly budgeting & alerts',
+      'Multi-account ledger management',
+      'Priority cloud sync & direct developer assistance',
     ],
     isActive: true,
   },
 ];
 
 subscriptionPlanSchema.statics.seedDefaultPlans = async function (force = false) {
-  if (force) {
+  const count = await this.countDocuments();
+  if (count !== 4 || force) {
     await this.deleteMany({});
     await this.insertMany(defaultPlans);
-    console.log('Seeded the 3 streamlined subscription plans: Free, Pro, Premium');
+    console.log('Seeded the 4 simplified subscription plans: Free Trial, Monthly (69), 3 Months (149), 6 Months (449)');
     return;
   }
   for (const p of defaultPlans) {

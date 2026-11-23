@@ -22,7 +22,7 @@ const couponSchema = new mongoose.Schema(
     },
     targetPlan: {
       type: String,
-      enum: ['pro', 'premium', 'all'],
+      enum: ['all', 'monthly', 'quarterly', 'half_yearly', 'pro', 'premium'],
       default: 'all',
     },
     description: {
@@ -47,27 +47,6 @@ const couponSchema = new mongoose.Schema(
 
 const defaultCoupons = [
   {
-    code: 'ROJMEL20',
-    discountPercentage: 23,
-    discountAmount: 30,
-    targetPlan: 'pro',
-    description: 'Special Pro plan coupon - Get Pro for ₹99/month (Save ₹30)',
-  },
-  {
-    code: 'SPECIAL20',
-    discountPercentage: 23,
-    discountAmount: 300,
-    targetPlan: 'premium',
-    description: 'Special Premium plan coupon - Get Premium for ₹999/year (Save ₹300)',
-  },
-  {
-    code: 'SPECIAL30',
-    discountPercentage: 23,
-    discountAmount: 300,
-    targetPlan: 'premium',
-    description: 'Special Annual discount - Get Premium for ₹999/year (Save ₹300)',
-  },
-  {
     code: 'ROJMEL10',
     discountPercentage: 10,
     discountAmount: 0,
@@ -80,6 +59,13 @@ const defaultCoupons = [
     discountAmount: 0,
     targetPlan: 'all',
     description: '50% welcome discount on first purchase',
+  },
+  {
+    code: 'SAVE20',
+    discountPercentage: 20,
+    discountAmount: 0,
+    targetPlan: 'all',
+    description: '20% special discount on any paid plan',
   },
 ];
 

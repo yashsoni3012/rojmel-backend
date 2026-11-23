@@ -18,6 +18,10 @@ const userSchema = new mongoose.Schema(
       type: String,
       trim: true,
     },
+    username: {
+      type: String,
+      trim: true,
+    },
     profileImage: {
       type: String,
       default: null,
@@ -78,6 +82,9 @@ const userSchema = new mongoose.Schema(
     toJSON: {
       transform: (doc, ret) => {
         delete ret.password;
+        if (!ret.username) {
+          ret.username = ret.name || ret.ownerName || '';
+        }
         if (ret.createdAt) ret.createdAt = formatDate(ret.createdAt);
         if (ret.updatedAt) ret.updatedAt = formatDate(ret.updatedAt);
         return ret;
@@ -86,6 +93,9 @@ const userSchema = new mongoose.Schema(
     toObject: {
       transform: (doc, ret) => {
         delete ret.password;
+        if (!ret.username) {
+          ret.username = ret.name || ret.ownerName || '';
+        }
         if (ret.createdAt) ret.createdAt = formatDate(ret.createdAt);
         if (ret.updatedAt) ret.updatedAt = formatDate(ret.updatedAt);
         return ret;
@@ -94,12 +104,13 @@ const userSchema = new mongoose.Schema(
   }
 );
 
-// Ensure name and ownerName stay in sync
+// Ensure name, ownerName and username stay in sync
 userSchema.pre('validate', function () {
-  if (this.name && !this.ownerName) {
-    this.ownerName = this.name;
-  } else if (this.ownerName && !this.name) {
-    this.name = this.ownerName;
+  const chosenName = this.username || this.name || this.ownerName;
+  if (chosenName) {
+    if (!this.username) this.username = chosenName;
+    if (!this.name) this.name = chosenName;
+    if (!this.ownerName) this.ownerName = chosenName;
   }
 });
 
