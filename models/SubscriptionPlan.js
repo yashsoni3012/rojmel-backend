@@ -88,14 +88,13 @@ const subscriptionPlanSchema = new mongoose.Schema(
 );
 
 // Pre-save hook: Ensure price and amount are in sync
-subscriptionPlanSchema.pre('save', function (next) {
+subscriptionPlanSchema.pre('save', async function () {
   if (this.price === undefined || this.price === null) {
     this.price = this.amount || 0;
   }
   if (this.amount === undefined || this.amount === null) {
     this.amount = this.price || 0;
   }
-  next();
 });
 
 // The 4 clean subscription plans: 1 Free Trial + 3 Paid Plans
@@ -153,14 +152,14 @@ const defaultPlans = [
     _id: 3,
     name: '3 Months',
     code: 'quarterly',
-    price: 149,
-    amount: 149,
+    price: 199,
+    amount: 199,
     duration: '3 Months',
     durationDays: 90,
     billingCycle: 'quarterly',
     badge: 'Popular',
     isPopular: false,
-    description: 'Full ledger & insights access for 3 months at ₹149',
+    description: 'Full ledger & insights access for 3 months at ₹199',
     features: [
       'Date-wise filtered Excel download (Daily, Monthly & Yearly calculated reports)',
       'Daily, Monthly & Yearly financial report analytics & calculated summaries',
@@ -177,14 +176,14 @@ const defaultPlans = [
     _id: 4,
     name: '6 Months',
     code: 'half_yearly',
-    price: 449,
-    amount: 449,
+    price: 379,
+    amount: 379,
     duration: '6 Months',
     durationDays: 180,
     billingCycle: 'half-yearly',
     badge: 'Best Value',
     isPopular: false,
-    description: 'Full ledger & insights access for 6 months at ₹449',
+    description: 'Full ledger & insights access for 6 months at ₹379',
     features: [
       'Date-wise filtered Excel download (Daily, Monthly & Yearly calculated reports)',
       'Daily, Monthly & Yearly financial report analytics & calculated summaries',
@@ -202,18 +201,18 @@ const defaultPlans = [
 
 subscriptionPlanSchema.statics.seedDefaultPlans = async function (force = false) {
   const count = await this.countDocuments();
-  if (count !== 4 || force) {
+  if (count === 0 || force) {
     await this.deleteMany({});
     await this.insertMany(defaultPlans);
-    console.log('Seeded the 4 simplified subscription plans: Free Trial, Monthly (69), 3 Months (149), 6 Months (449)');
+    console.log('Seeded the 4 simplified subscription plans: Free Trial, Monthly (69), 3 Months (199), 6 Months (379)');
     return;
   }
+  // If count is not 4 (e.g. missing some plans), ensure all 4 default IDs exist without overwriting customized fields
   for (const p of defaultPlans) {
-    await this.updateOne(
-      { _id: p._id },
-      { $set: p },
-      { upsert: true }
-    );
+    const exists = await this.findById(p._id);
+    if (!exists) {
+      await this.create(p);
+    }
   }
 };
 

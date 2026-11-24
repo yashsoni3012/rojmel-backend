@@ -1395,8 +1395,8 @@ Endpoint : GET /api/subscription/plans   (Public / Protected)
 Description: Returns the 4 simplified plans with clean pricing:
   1. Free Trial: 7 Days (₹0 - can be applied only once per user)
   2. Monthly   : 1 Month (₹69)
-  3. 3 Months  : 3 Months (₹149)
-  4. 6 Months  : 6 Months (₹449)
+  3. 3 Months  : 3 Months (₹199)
+  4. 6 Months  : 6 Months (₹379)
 
 Example URL:
   http://localhost:5000/api/subscription/plans
@@ -1457,15 +1457,15 @@ Success Response (200 OK):
       "_id": 3,
       "name": "3 Months",
       "code": "quarterly",
-      "price": 149,
-      "amount": 149,
+      "price": 199,
+      "amount": 199,
       "duration": "3 Months",
       "durationDays": 90,
       "billingCycle": "quarterly",
       "badge": "Popular",
       "isPopular": false,
       "canApply": true,
-      "description": "Full ledger & insights access for 3 months at ₹149",
+      "description": "Full ledger & insights access for 3 months at ₹199",
       "features": [
         "Date-wise filtered Excel download (Daily, Monthly & Yearly calculated reports)",
         "Daily, Monthly & Yearly financial report analytics & calculated summaries",
@@ -1482,15 +1482,15 @@ Success Response (200 OK):
       "_id": 4,
       "name": "6 Months",
       "code": "half_yearly",
-      "price": 449,
-      "amount": 449,
+      "price": 379,
+      "amount": 379,
       "duration": "6 Months",
       "durationDays": 180,
       "billingCycle": "half-yearly",
       "badge": "Best Value",
       "isPopular": false,
       "canApply": true,
-      "description": "Full ledger & insights access for 6 months at ₹449",
+      "description": "Full ledger & insights access for 6 months at ₹379",
       "features": [
         "Date-wise filtered Excel download (Daily, Monthly & Yearly calculated reports)",
         "Daily, Monthly & Yearly financial report analytics & calculated summaries",
@@ -1858,29 +1858,63 @@ Success Response (200 OK):
 10. CONTACT US APIs (/api/contact-us)
 ================================================================================
 
-[10.1] SUBMIT CONTACT US INQUIRY
+[10.1] GET BUSINESS TYPE OPTIONS (FOR DROPDOWN)
+Endpoint : GET /api/contact-us/business-types
+Public endpoint to populate the Business Type dropdown options.
+
+Success Response (200 OK):
+{
+  "success": true,
+  "data": [
+    "Grocery / Kirana Store",
+    "Retail Shop",
+    "Wholesale Business",
+    "Medical Store",
+    "Restaurant / Food Business",
+    "Service Business",
+    "Other"
+  ]
+}
+
+
+[10.2] SUBMIT CONTACT US INQUIRY
 Endpoint : POST /api/contact-us   (Public, also accessible at POST /contact-us)
 Headers  : Content-Type: application/json (or multipart/form-data)
 
 Request Body Fields:
-  - fullName               : string  (required) -> "Your full name" (e.g. "Yash Ranpura")
-  - email                  : string  (required) -> "you@example.com"
-  - mobileNumber           : string  (required) -> 10-digit mobile number (e.g. "9737126164")
-  - message                : string  (required) -> "How can we help you?"
+  - fullName               : string  (required) -> "Your full name" (e.g. "Yash Sharma")
+  - email                  : string  (required) -> Valid email address (e.g. "yash@example.com")
+  - mobileNumber           : string  (required) -> 10-digit mobile number (e.g. "9876543210")
+  - shopName               : string  (optional) -> Business or shop name (e.g. "Shree Ganesh Kirana Store")
+  - businessType           : string  (optional) -> One of dropdown options (default: "Other")
+                                                  Options:
+                                                  - "Grocery / Kirana Store"
+                                                  - "Retail Shop"
+                                                  - "Wholesale Business"
+                                                  - "Medical Store"
+                                                  - "Restaurant / Food Business"
+                                                  - "Service Business"
+                                                  - "Other"
+  - city                   : string  (required) -> City name (e.g. "Ahmedabad")
+  - message                : string  (required) -> Detailed inquiry message
   - interestedToJoinRojmel : string  (optional) -> "Yes" or "No" (default: "Yes")
 
 Aliases Accepted:
   - name                   : alias for fullName
   - emailAddress           : alias for email
   - mobile / phone         : alias for mobileNumber
+  - businessName / shop    : alias for shopName
   - isInterestedToJoin     : boolean (true / false)
 
 Request Body Example:
 {
-  "fullName": "Yash Ranpura",
-  "email": "yashranpura3@gmail.com",
-  "mobileNumber": "9737126164",
-  "message": "Hello, I want to know more about Rojmel ledger features and integration.",
+  "fullName": "Rahul Sharma",
+  "email": "rahul@example.com",
+  "mobileNumber": "9876543210",
+  "shopName": "Sharma General Store",
+  "businessType": "Grocery / Kirana Store",
+  "city": "Ahmedabad",
+  "message": "I would like to inquire about ledger management and reports.",
   "interestedToJoinRojmel": "Yes"
 }
 
@@ -1889,31 +1923,36 @@ Success Response (201 Created):
   "success": true,
   "message": "Thank you for reaching out! Your message has been submitted successfully.",
   "data": {
-    "_id": 1,
-    "fullName": "Yash Ranpura",
-    "email": "yashranpura3@gmail.com",
-    "mobileNumber": "9737126164",
-    "message": "Hello, I want to know more about Rojmel ledger features and integration.",
+    "_id": 8,
+    "fullName": "Rahul Sharma",
+    "email": "rahul@example.com",
+    "mobileNumber": "9876543210",
+    "shopName": "Sharma General Store",
+    "businessType": "Grocery / Kirana Store",
+    "city": "Ahmedabad",
+    "message": "I would like to inquire about ledger management and reports.",
     "interestedToJoinRojmel": "Yes",
     "status": "pending",
-    "createdAt": "23-11-2026 02:00 PM",
-    "updatedAt": "23-11-2026 02:00 PM"
+    "createdAt": "24-11-2026 06:15 PM",
+    "updatedAt": "24-11-2026 06:15 PM"
   }
 }
 
 Validation Error Response (400 Bad Request):
 {
   "success": false,
-  "message": "Full name is required"
+  "message": "City is required"
 }
 
 
-[10.2] GET ALL CONTACT US INQUIRIES
+[10.3] GET ALL CONTACT US INQUIRIES
 Endpoint : GET /api/contact-us   (Public / Admin)
 Query Parameters (Optional):
   - page                   : number  (optional, default: 1)
   - item_per_page / limit  : number  (optional, default: 20)
-  - search                 : string  (optional) -> Search by name, email, mobile, or message
+  - search                 : string  (optional) -> Search by name, email, mobile, shopName, city, message
+  - businessType           : string  (optional) -> Filter by business type
+  - city                   : string  (optional) -> Filter by city
   - status                 : string  (optional) -> "pending", "contacted", "resolved", "closed"
   - interestedToJoinRojmel : string  (optional) -> "Yes" or "No"
   - sortBy                 : string  (optional, default: "_id")
@@ -1935,6 +1974,9 @@ Success Response (200 OK):
       "fullName": "Yash Ranpura",
       "email": "yashranpura3@gmail.com",
       "mobileNumber": "9737126164",
+      "shopName": "Yash General Store",
+      "businessType": "Grocery / Kirana Store",
+      "city": "Ahmedabad",
       "message": "Hello, I want to know more about Rojmel ledger features and integration.",
       "interestedToJoinRojmel": "Yes",
       "status": "pending",
@@ -1945,7 +1987,7 @@ Success Response (200 OK):
 }
 
 
-[10.3] GET SINGLE CONTACT US INQUIRY BY ID
+[10.4] GET SINGLE CONTACT US INQUIRY BY ID
 Endpoint : GET /api/contact-us/:id   (e.g., /api/contact-us/1)
 
 Success Response (200 OK):
@@ -1956,6 +1998,9 @@ Success Response (200 OK):
     "fullName": "Yash Ranpura",
     "email": "yashranpura3@gmail.com",
     "mobileNumber": "9737126164",
+    "shopName": "Yash General Store",
+    "businessType": "Grocery / Kirana Store",
+    "city": "Ahmedabad",
     "message": "Hello, I want to know more about Rojmel ledger features and integration.",
     "interestedToJoinRojmel": "Yes",
     "status": "pending",
@@ -1965,7 +2010,7 @@ Success Response (200 OK):
 }
 
 
-[10.4] UPDATE INQUIRY STATUS
+[10.5] UPDATE INQUIRY STATUS
 Endpoint : PATCH /api/contact-us/:id   (e.g., /api/contact-us/1)
 Request Body:
 {
@@ -1982,6 +2027,9 @@ Success Response (200 OK):
     "fullName": "Yash Ranpura",
     "email": "yashranpura3@gmail.com",
     "mobileNumber": "9737126164",
+    "shopName": "Yash General Store",
+    "businessType": "Grocery / Kirana Store",
+    "city": "Ahmedabad",
     "message": "Hello, I want to know more about Rojmel ledger features and integration.",
     "interestedToJoinRojmel": "Yes",
     "status": "contacted",
@@ -1991,7 +2039,7 @@ Success Response (200 OK):
 }
 
 
-[10.5] DELETE CONTACT US INQUIRY
+[10.6] DELETE CONTACT US INQUIRY
 Endpoint : DELETE /api/contact-us/:id   (e.g., /api/contact-us/1)
 
 Success Response (200 OK):

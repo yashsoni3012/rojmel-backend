@@ -30,8 +30,8 @@ const resolveUserId = async (req) => {
  * The 4 simplified plans:
  * 1. Free Trial (7 Days)
  * 2. Monthly (₹69 / 30 Days)
- * 3. 3 Months (₹149 / 90 Days)
- * 4. 6 Months (₹449 / 180 Days)
+ * 3. 3 Months (₹199 / 90 Days)
+ * 4. 6 Months (₹379 / 180 Days)
  */
 const resolvePlan = async (planIdentifier) => {
   if (!planIdentifier && planIdentifier !== 0) return null;
@@ -64,12 +64,12 @@ const resolvePlan = async (planIdentifier) => {
     if (['monthly', '1_month', '1 month', '1month', 'pro', 'month', '69'].includes(trimmed)) {
       return await SubscriptionPlan.findOne({ code: 'monthly' });
     }
-    // 3. 3 Months (₹149)
-    if (['quarterly', '3_months', '3 months', '3months', '3 month', '149'].includes(trimmed)) {
+    // 3. 3 Months (₹199)
+    if (['quarterly', '3_months', '3 months', '3months', '3 month', '149', '199'].includes(trimmed)) {
       return await SubscriptionPlan.findOne({ code: 'quarterly' });
     }
-    // 4. 6 Months (₹449)
-    if (['half_yearly', 'half-yearly', '6_months', '6 months', '6months', '6 month', 'premium', 'yearly', '449'].includes(trimmed)) {
+    // 4. 6 Months (₹379)
+    if (['half_yearly', 'half-yearly', '6_months', '6 months', '6months', '6 month', 'premium', 'yearly', '449', '399', '379'].includes(trimmed)) {
       return await SubscriptionPlan.findOne({ code: 'half_yearly' });
     }
 
@@ -86,8 +86,8 @@ const resolvePlan = async (planIdentifier) => {
 // @desc    Get all 4 simplified subscription plans:
 //          1. Free Trial: ₹0 (7 Days - only once can apply)
 //          2. Monthly: ₹69 (1 Month)
-//          3. 3 Months: ₹149 (3 Months)
-//          4. 6 Months: ₹449 (6 Months)
+//          3. 3 Months: ₹199 (3 Months)
+//          4. 6 Months: ₹379 (6 Months)
 // @route   GET /api/subscription/plans
 // @access  Public / Protected
 const getPlans = async (req, res) => {
@@ -168,29 +168,59 @@ const updatePlan = async (req, res) => {
 
     const {
       name,
+      price,
+      amount,
       originalAmount,
       discountPercentage,
       duration,
       durationDays,
+      billingCycle,
       badge,
       isPopular,
       couponCode,
       description,
       features,
       isActive,
-    } = req.body;
+    } = req.body || {};
 
     if (name) plan.name = name;
-    if (originalAmount !== undefined) plan.originalAmount = Number(originalAmount);
-    if (discountPercentage !== undefined) plan.discountPercentage = Number(discountPercentage);
+    if (price !== undefined && price !== null && String(price).trim() !== '') {
+      plan.price = Number(price);
+      plan.amount = Number(price);
+    }
+    if (amount !== undefined && amount !== null && String(amount).trim() !== '') {
+      plan.amount = Number(amount);
+      if (price === undefined) plan.price = Number(amount);
+    }
+    if (originalAmount !== undefined && originalAmount !== null && String(originalAmount).trim() !== '') {
+      plan.originalAmount = Number(originalAmount);
+    }
+    if (discountPercentage !== undefined && discountPercentage !== null && String(discountPercentage).trim() !== '') {
+      plan.discountPercentage = Number(discountPercentage);
+    }
     if (duration) plan.duration = duration;
-    if (durationDays !== undefined) plan.durationDays = Number(durationDays);
+    if (durationDays !== undefined && durationDays !== null && String(durationDays).trim() !== '') {
+      plan.durationDays = Number(durationDays);
+    }
+    if (billingCycle !== undefined) plan.billingCycle = billingCycle;
     if (badge !== undefined) plan.badge = badge;
-    if (isPopular !== undefined) plan.isPopular = isPopular;
+    if (isPopular !== undefined) plan.isPopular = isPopular === true || isPopular === 'true';
     if (couponCode !== undefined) plan.couponCode = couponCode;
     if (description !== undefined) plan.description = description;
-    if (features) plan.features = features;
-    if (isActive !== undefined) plan.isActive = isActive;
+    if (features) {
+      if (Array.isArray(features)) {
+        plan.features = features;
+      } else if (typeof features === 'string') {
+        try {
+          const parsed = JSON.parse(features);
+          if (Array.isArray(parsed)) plan.features = parsed;
+          else plan.features = [features];
+        } catch {
+          plan.features = features.split(',').map((s) => s.trim()).filter(Boolean);
+        }
+      }
+    }
+    if (isActive !== undefined) plan.isActive = isActive === true || isActive === 'true';
 
     await plan.save();
 
@@ -609,7 +639,7 @@ const purchaseSubscription = async (req, res) => {
       if (alreadyUsed) {
         return res.status(400).json({
           success: false,
-          message: 'You have already used your 7-Day Free Trial. It can be applied only once. Please choose a paid plan: Monthly (₹69), 3 Months (₹149), or 6 Months (₹449).',
+          message: 'You have already used your 7-Day Free Trial. It can be applied only once. Please choose a paid plan: Monthly (₹69), 3 Months (₹199), or 6 Months (₹379).',
         });
       }
       status = 'active';

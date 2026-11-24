@@ -1,12 +1,16 @@
 const express = require('express');
 const router = express.Router();
 const {
+  getBusinessTypes,
   submitContactUs,
   getContactUsList,
   getContactUsById,
   updateContactUsStatus,
   deleteContactUs,
 } = require('../controllers/contactUsController');
+
+// Dropdown options
+router.get('/business-types', getBusinessTypes);
 
 // Submit inquiry (Public) and View inquiries
 router.route('/')

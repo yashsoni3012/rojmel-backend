@@ -1,5 +1,16 @@
 const ContactUs = require('../models/ContactUs');
+const { BUSINESS_TYPES } = require('../models/ContactUs');
 const { getPaginationParams, formatPagination } = require('../utils/paginationHelper');
+
+// @desc    Get available Business Type dropdown options
+// @route   GET /api/contact-us/business-types
+// @access  Public
+const getBusinessTypes = (req, res) => {
+  res.status(200).json({
+    success: true,
+    data: BUSINESS_TYPES,
+  });
+};
 
 // @desc    Submit a new Contact Us inquiry
 // @route   POST /api/contact-us  or  POST /contact-us
@@ -14,6 +25,11 @@ const submitContactUs = async (req, res) => {
       mobileNumber,
       mobile,
       phone,
+      shopName,
+      businessName,
+      businessOrShopName,
+      businessType,
+      city,
       message,
       interestedToJoinRojmel,
       interestedToJoin,
@@ -24,6 +40,9 @@ const submitContactUs = async (req, res) => {
     const effectiveFullName = String(fullName || name || '').trim();
     const effectiveEmail = String(email || emailAddress || '').trim().toLowerCase();
     const effectiveMobile = String(mobileNumber || mobile || phone || '').trim();
+    const effectiveShopName = String(shopName || businessName || businessOrShopName || '').trim();
+    const effectiveBusinessType = String(businessType || 'Other').trim();
+    const effectiveCity = String(city || '').trim();
     const effectiveMessage = String(message || '').trim();
 
     if (!effectiveFullName) {
@@ -63,6 +82,13 @@ const submitContactUs = async (req, res) => {
       });
     }
 
+    if (!effectiveCity) {
+      return res.status(400).json({
+        success: false,
+        message: 'City is required',
+      });
+    }
+
     if (!effectiveMessage) {
       return res.status(400).json({
         success: false,
@@ -84,6 +110,9 @@ const submitContactUs = async (req, res) => {
       fullName: effectiveFullName,
       email: effectiveEmail,
       mobileNumber: mobileClean,
+      shopName: effectiveShopName,
+      businessType: effectiveBusinessType,
+      city: effectiveCity,
       message: effectiveMessage,
       interestedToJoinRojmel: interestVal,
       status: 'pending',
@@ -111,6 +140,8 @@ const getContactUsList = async (req, res) => {
     const {
       search,
       status,
+      city,
+      businessType,
       interestedToJoinRojmel,
       page = 1,
       limit = 20,
@@ -123,6 +154,14 @@ const getContactUsList = async (req, res) => {
 
     if (status) {
       filter.status = String(status).toLowerCase().trim();
+    }
+
+    if (city) {
+      filter.city = new RegExp(String(city).trim(), 'i');
+    }
+
+    if (businessType) {
+      filter.businessType = new RegExp(String(businessType).trim(), 'i');
     }
 
     if (interestedToJoinRojmel) {
@@ -140,6 +179,9 @@ const getContactUsList = async (req, res) => {
         { fullName: regex },
         { email: regex },
         { mobileNumber: regex },
+        { shopName: regex },
+        { businessType: regex },
+        { city: regex },
         { message: regex },
       ];
     }
@@ -207,7 +249,7 @@ const getContactUsById = async (req, res) => {
   }
 };
 
-// @desc    Update status of Contact Us inquiry (e.g., mark as 'contacted' or 'resolved')
+// @desc    Update status or fields of Contact Us inquiry
 // @route   PATCH /api/contact-us/:id
 // @access  Protected / Admin
 const updateContactUsStatus = async (req, res) => {
@@ -228,8 +270,17 @@ const updateContactUsStatus = async (req, res) => {
       });
     }
 
-    const { status } = req.body || {};
-    if (status) {
+    const {
+      status,
+      shopName,
+      businessName,
+      businessType,
+      city,
+      message,
+      interestedToJoinRojmel,
+    } = req.body || {};
+
+    if (status !== undefined) {
       const allowed = ['pending', 'contacted', 'resolved', 'closed'];
       const stLower = String(status).toLowerCase().trim();
       if (!allowed.includes(stLower)) {
@@ -241,11 +292,31 @@ const updateContactUsStatus = async (req, res) => {
       item.status = stLower;
     }
 
+    if (shopName !== undefined || businessName !== undefined) {
+      item.shopName = String(shopName ?? businessName ?? '').trim();
+    }
+
+    if (businessType !== undefined) {
+      item.businessType = businessType;
+    }
+
+    if (city !== undefined && String(city).trim() !== '') {
+      item.city = String(city).trim();
+    }
+
+    if (message !== undefined && String(message).trim() !== '') {
+      item.message = String(message).trim();
+    }
+
+    if (interestedToJoinRojmel !== undefined) {
+      item.interestedToJoinRojmel = interestedToJoinRojmel;
+    }
+
     await item.save();
 
     res.status(200).json({
       success: true,
-      message: 'Contact inquiry status updated successfully',
+      message: 'Contact inquiry updated successfully',
       data: item,
     });
   } catch (error) {
@@ -294,6 +365,7 @@ const deleteContactUs = async (req, res) => {
 };
 
 module.exports = {
+  getBusinessTypes,
   submitContactUs,
   getContactUsList,
   getContactUsById,
