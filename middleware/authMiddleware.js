@@ -73,7 +73,8 @@ const protect = async (req, res, next) => {
       process.env.JWT_SECRET || 'your_super_secret_jwt_key'
     );
 
-    req.user = await User.findById(decoded.id).select('-password');
+    const userIdFromToken = decoded.userId !== undefined ? decoded.userId : decoded.id;
+    req.user = await User.findById(userIdFromToken).select('-password');
     if (!req.user) {
       return res.status(401).json({
         success: false,
@@ -81,6 +82,59 @@ const protect = async (req, res, next) => {
       });
     }
 
+    req.user.userId = req.user._id;
+    req.userId = req.user._id;
+    req.token = token;
+    next();
+  } catch (error) {
+    return res.status(401).json({
+      success: false,
+      message: 'Authentication required',
+    });
+  }
+};
+
+/**
+ * High-Security middleware: Only accessible when user is authenticated AND has 'super_admin' (or 'admin') role.
+ * Otherwise returns 401 "Authentication required".
+ */
+const requireSuperAdmin = async (req, res, next) => {
+  const token = extractToken(req);
+
+  // If no token or token is blacklisted (logged out)
+  if (!token || isTokenBlacklisted(token)) {
+    return res.status(401).json({
+      success: false,
+      message: 'Authentication required',
+    });
+  }
+
+  try {
+    const decoded = jwt.verify(
+      token,
+      process.env.JWT_SECRET || 'your_super_secret_jwt_key'
+    );
+
+    const userIdFromToken = decoded.userId !== undefined ? decoded.userId : decoded.id;
+    const user = await User.findById(userIdFromToken).select('-password');
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        message: 'Authentication required',
+      });
+    }
+
+    const role = String(user.role || '').toLowerCase().trim();
+    if (role !== 'super_admin') {
+      return res.status(401).json({
+        success: false,
+        message: 'Authentication required',
+      });
+    }
+
+    req.user = user;
+    req.user.userId = user._id;
+    req.userId = user._id;
     req.token = token;
     next();
   } catch (error) {
@@ -93,6 +147,7 @@ const protect = async (req, res, next) => {
 
 module.exports = {
   protect,
+  requireSuperAdmin,
   blacklistToken,
   isTokenBlacklisted,
   extractToken,

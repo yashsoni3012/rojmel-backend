@@ -22,6 +22,12 @@ const subscriptionSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    userId: {
+      type: Number,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
     plan: {
       type: Number,
       ref: 'SubscriptionPlan',
@@ -138,7 +144,13 @@ const subscriptionSchema = new mongoose.Schema(
   }
 );
 
+subscriptionSchema.pre('validate', function () {
+  if (this.user && !this.userId) this.userId = this.user;
+  if (this.userId && !this.user) this.user = this.userId;
+});
+
 subscriptionSchema.index({ user: 1, status: 1 });
+subscriptionSchema.index({ userId: 1, status: 1 });
 subscriptionSchema.index({ endDate: -1 });
 
 subscriptionSchema.pre('save', async function () {

@@ -1,25 +1,55 @@
 const crypto = require('crypto');
 const User = require('../models/User');
+const { SubscriptionPlan } = require('../models/SubscriptionPlan');
+const Subscription = require('../models/Subscription');
+const { Coupon } = require('../models/Coupon');
+const { resolvePlan } = require('./subscriptionController');
 const generateToken = require('../utils/generateToken');
 const sendEmail = require('../utils/sendEmail');
 const { processProfileImage } = require('../utils/imageUploadHelper');
 const { formatDate } = require('../utils/dateAndCategoryHelper');
 const { blacklistToken, extractToken } = require('../middleware/authMiddleware');
 
-// Helper to set secure HTTP-only cookie and send response WITHOUT exposing token in body
-const sendTokenResponse = (user, statusCode, res, message) => {
-  const token = generateToken(user._id);
+const formatYMD = (date) => {
+  if (!date) return null;
+  const d = new Date(date);
+  if (isNaN(d.getTime())) return null;
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
 
+const getCookieOptions = (isClearing = false) => {
   const isProduction = process.env.NODE_ENV === 'production';
-  const cookieOptions = {
+  const options = {
     httpOnly: true, // Prevents client-side script from accessing token (XSS protection)
     secure: isProduction, // HTTPS only in production
     sameSite: isProduction ? 'none' : 'lax', // 'none' for cross-site in production, 'lax' for local dev
-    maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
     path: '/', // Cookie accessible across all routes
   };
 
-  res.cookie('token', token, cookieOptions);
+  if (process.env.COOKIE_DOMAIN) {
+    options.domain = process.env.COOKIE_DOMAIN;
+  }
+
+  if (isClearing) {
+    options.expires = new Date(0);
+    options.maxAge = 0;
+  } else {
+    options.maxAge = 30 * 24 * 60 * 60 * 1000; // 30 days
+  }
+
+  return options;
+};
+
+// Helper to set secure HTTP-only cookie and send response WITHOUT exposing token in body
+const sendTokenResponse = (user, statusCode, res, message, extraData = {}) => {
+  const token = generateToken(user._id, user.role || 'admin');
+
+  // Clear any previous session cookie first to prevent stale token carry-over
+  res.clearCookie('token', getCookieOptions(true));
+  res.cookie('token', token, getCookieOptions(false));
 
   res.status(statusCode).json({
     success: true,
@@ -38,71 +68,98 @@ const sendTokenResponse = (user, statusCode, res, message) => {
       city: user.city,
       address: user.address || '',
       role: user.role,
+      planId: user.planId !== undefined ? user.planId : (extraData.subscription ? extraData.subscription.planId : 1),
+      currentPlan: user.currentPlan || (extraData.subscription ? extraData.subscription.planName : 'Free Trial'),
       profileImage: user.profileImage || null,
       createdAt: formatDate(user.createdAt),
       updatedAt: formatDate(user.updatedAt),
+      ...extraData,
     },
   });
 };
 
-// @desc    Register a new user / shop owner
+// @desc    Register a new user / shop owner & automatically allot subscription plan
 // @route   POST /api/auth/register
 // @access  Public
 const registerUser = async (req, res) => {
   try {
     const {
       ownerName,
+      name,
+      username,
       email,
+      emailAddress,
       mobile,
+      mobileNumber,
+      phone,
       password,
       confirmPassword,
       shopName,
+      businessName,
+      shop,
       businessType,
       city,
       address,
+      planId,
+      plan_id,
+      plan,
+      planCode,
+      planName,
+      paymentMethod,
+      paymentStatus,
+      autoActivate,
+      couponCode,
+      coupon,
+      notes,
     } = req.body || {};
 
+    const effectiveOwnerName = (ownerName || name || username || '').trim();
+    const effectiveEmail = (email || emailAddress || '').trim().toLowerCase();
+    const effectiveMobile = String(mobile || mobileNumber || phone || '').trim();
+    const effectiveShopName = (shopName || businessName || shop || '').trim();
+    const effectiveBusinessType = (businessType || '').trim();
+    const effectiveCity = (city || '').trim();
+    const effectiveAddress = (address || '').trim();
+
     // Validate required fields
-    if (!ownerName || !ownerName.trim()) {
+    if (!effectiveOwnerName) {
       return res.status(400).json({
         success: false,
         message: 'Owner name is required',
       });
     }
 
-    if (ownerName.trim().length < 2) {
+    if (effectiveOwnerName.length < 2) {
       return res.status(400).json({
         success: false,
         message: 'Owner name must be at least 2 characters long',
       });
     }
 
-    if (!email || !email.trim()) {
+    if (!effectiveEmail) {
       return res.status(400).json({
         success: false,
         message: 'Email is required',
       });
     }
 
-    const normalizedEmail = email.toLowerCase().trim();
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(normalizedEmail)) {
+    if (!emailRegex.test(effectiveEmail)) {
       return res.status(400).json({
         success: false,
         message: 'Please provide a valid email address',
       });
     }
 
-    if (!mobile || !String(mobile).trim()) {
+    if (!effectiveMobile) {
       return res.status(400).json({
         success: false,
         message: 'Mobile number is required',
       });
     }
 
-    const cleanedMobile = String(mobile).trim();
     const mobileRegex = /^[0-9]{10}$/;
-    if (!mobileRegex.test(cleanedMobile)) {
+    if (!mobileRegex.test(effectiveMobile)) {
       return res.status(400).json({
         success: false,
         message: 'Mobile number must be exactly 10 digits',
@@ -116,10 +173,10 @@ const registerUser = async (req, res) => {
       });
     }
 
-    if (password.length < 8) {
+    if (password.length < 6) {
       return res.status(400).json({
         success: false,
-        message: 'Password must be at least 8 characters long',
+        message: 'Password must be at least 6 characters long',
       });
     }
 
@@ -139,7 +196,7 @@ const registerUser = async (req, res) => {
     }
 
     // Check if user with this email already exists
-    const userExists = await User.findOne({ email: normalizedEmail });
+    const userExists = await User.findOne({ email: effectiveEmail });
     if (userExists) {
       return res.status(409).json({
         success: false,
@@ -148,7 +205,7 @@ const registerUser = async (req, res) => {
     }
 
     // Check if mobile number already exists
-    const mobileExists = await User.findOne({ mobile: mobile.trim() });
+    const mobileExists = await User.findOne({ mobile: effectiveMobile });
     if (mobileExists) {
       return res.status(409).json({
         success: false,
@@ -156,21 +213,140 @@ const registerUser = async (req, res) => {
       });
     }
 
-    // Create user
+    // Resolve plan to allot
+    let targetPlan = null;
+    const rawPlanIdentifier = planId ?? plan_id ?? plan ?? planCode ?? planName;
+
+    await SubscriptionPlan.seedDefaultPlans();
+
+    if (rawPlanIdentifier !== undefined && rawPlanIdentifier !== null && String(rawPlanIdentifier).trim() !== '') {
+      targetPlan = await resolvePlan(rawPlanIdentifier);
+    }
+
+    // Default to Free Trial if no plan specified or not found
+    if (!targetPlan) {
+      targetPlan = (await SubscriptionPlan.findOne({ code: 'free' })) || (await SubscriptionPlan.findById(1));
+    }
+
+    // Create user with plan info
     const user = await User.create({
-      ownerName: ownerName.trim(),
-      name: ownerName.trim(),
-      email: normalizedEmail,
-      mobile: mobile.trim(),
+      ownerName: effectiveOwnerName,
+      name: effectiveOwnerName,
+      email: effectiveEmail,
+      mobile: effectiveMobile,
       password,
-      shopName: shopName ? shopName.trim() : '',
-      businessType: businessType ? businessType.trim() : '',
-      city: city ? city.trim() : '',
-      address: address ? address.trim() : '',
+      shopName: effectiveShopName,
+      businessType: effectiveBusinessType,
+      city: effectiveCity,
+      address: effectiveAddress,
+      role: 'admin',
+      planId: targetPlan._id,
+      currentPlan: targetPlan.name,
     });
 
+    const now = new Date();
+    const isFreePlan = targetPlan.code === 'free' || targetPlan._id === 1 || (Number(targetPlan.price ?? targetPlan.amount) === 0);
+    const durationDays = targetPlan.durationDays || (isFreePlan ? 7 : 30);
+    const startDate = now;
+    const endDate = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000);
+
+    let finalAmount = Number(targetPlan.price !== undefined ? targetPlan.price : targetPlan.amount) || 0;
+    let origAmount = finalAmount;
+    let discountPct = 0;
+    let discountAmt = 0;
+    let appliedCouponCode = '';
+
+    if (isFreePlan) {
+      finalAmount = 0;
+      origAmount = 0;
+    } else if (couponCode || coupon) {
+      const cCode = String(couponCode || coupon).trim().toUpperCase();
+      await Coupon.seedDefaultCoupons();
+      const foundCoupon = await Coupon.findOne({ code: cCode, isActive: true });
+      if (foundCoupon) {
+        appliedCouponCode = foundCoupon.code;
+        discountPct = foundCoupon.discountPercentage || 0;
+        if (foundCoupon.discountAmount && foundCoupon.discountAmount > 0) {
+          discountAmt = Math.min(origAmount, foundCoupon.discountAmount);
+          finalAmount = Math.max(0, origAmount - discountAmt);
+        } else {
+          discountAmt = Math.round((origAmount * discountPct) / 100);
+          finalAmount = Math.max(0, origAmount - discountAmt);
+        }
+      }
+    }
+
+    let status = 'active';
+    let pStatus = isFreePlan ? 'not_required' : 'paid';
+    let pMethod = isFreePlan ? 'free' : (paymentMethod ? String(paymentMethod).toLowerCase().trim() : 'online');
+
+    if (!isFreePlan) {
+      if (paymentStatus) {
+        pStatus = String(paymentStatus).toLowerCase().trim();
+        status = pStatus === 'paid' ? 'active' : (autoActivate === false || autoActivate === 'false' ? 'pending' : 'active');
+      } else if (autoActivate === false || autoActivate === 'false') {
+        status = 'pending';
+        pStatus = 'pending';
+      } else {
+        // Automatically activate purchased plan on registration
+        status = 'active';
+        pStatus = 'paid';
+      }
+    }
+
+    // Expire older active subscriptions if any
+    if (status === 'active') {
+      await Subscription.updateMany(
+        { user: user._id, status: 'active' },
+        { status: 'expired' }
+      );
+    }
+
+    const subscription = await Subscription.create({
+      userId: user._id,
+      user: user._id,
+      plan: targetPlan._id,
+      planName: targetPlan.name,
+      originalAmount: origAmount,
+      discountPercentage: discountPct,
+      discountAmount: discountAmt,
+      amount: finalAmount,
+      price: finalAmount,
+      couponCode: appliedCouponCode,
+      paymentMethod: pMethod,
+      paymentStatus: pStatus,
+      status,
+      startDate,
+      endDate,
+      notes: notes && typeof notes === 'string'
+        ? notes.trim()
+        : (isFreePlan
+            ? 'Automatic 7-day Free Trial allotted on user registration'
+            : `Subscription for ${targetPlan.name} plan on user registration`),
+    });
+
+    const subscriptionData = {
+      subscription: {
+        _id: subscription._id,
+        planId: targetPlan._id,
+        planName: targetPlan.name,
+        code: targetPlan.code,
+        price: finalAmount,
+        amount: finalAmount,
+        duration: targetPlan.duration,
+        durationDays,
+        billingCycle: targetPlan.billingCycle,
+        status: subscription.status,
+        paymentStatus: subscription.paymentStatus,
+        paymentMethod: subscription.paymentMethod,
+        startDate: formatYMD(startDate),
+        endDate: formatYMD(endDate),
+        remainingDays: durationDays,
+      },
+    };
+
     // Send response without exposing token in body
-    return sendTokenResponse(user, 201, res, 'User registered successfully');
+    return sendTokenResponse(user, 201, res, 'User registered successfully', subscriptionData);
   } catch (error) {
     res.status(500).json({
       success: false,
@@ -222,8 +398,46 @@ const loginUser = async (req, res) => {
       });
     }
 
+    // Include active subscription details in login response if present
+    let extraData = {};
+    try {
+      const activeSub = await Subscription.findOne({
+        user: user._id,
+        status: 'active',
+        endDate: { $gte: new Date() },
+      })
+        .sort({ endDate: -1 })
+        .populate('plan', 'code name duration durationDays billingCycle');
+
+      if (activeSub) {
+        const remainingDays = Math.max(
+          0,
+          Math.ceil((new Date(activeSub.endDate) - new Date()) / (1000 * 60 * 60 * 24))
+        );
+        extraData = {
+          subscription: {
+            _id: activeSub._id,
+            planId: activeSub.plan ? (activeSub.plan._id || activeSub.plan) : undefined,
+            planName: activeSub.planName,
+            code: activeSub.plan ? activeSub.plan.code : undefined,
+            price: Number(activeSub.price !== undefined ? activeSub.price : activeSub.amount) || 0,
+            amount: Number(activeSub.amount) || 0,
+            duration: activeSub.plan ? activeSub.plan.duration : undefined,
+            durationDays: activeSub.plan ? activeSub.plan.durationDays : undefined,
+            billingCycle: activeSub.plan ? activeSub.plan.billingCycle : undefined,
+            status: activeSub.status,
+            paymentStatus: activeSub.paymentStatus,
+            paymentMethod: activeSub.paymentMethod,
+            startDate: formatYMD(activeSub.startDate),
+            endDate: formatYMD(activeSub.endDate),
+            remainingDays,
+          },
+        };
+      }
+    } catch (_) {}
+
     // Send response without exposing token in body
-    return sendTokenResponse(user, 200, res, 'Login successful');
+    return sendTokenResponse(user, 200, res, 'Login successful', extraData);
   } catch (error) {
     res.status(500).json({
       success: false,
@@ -524,15 +738,9 @@ const changePassword = async (req, res) => {
     await user.save();
 
     // Refresh HttpOnly token cookie with new credentials
-    const token = generateToken(user._id);
-    const isProduction = process.env.NODE_ENV === 'production';
-    res.cookie('token', token, {
-      httpOnly: true,
-      secure: isProduction,
-      sameSite: isProduction ? 'none' : 'lax',
-      maxAge: 30 * 24 * 60 * 60 * 1000,
-      path: '/',
-    });
+    const token = generateToken(user._id, user.role || 'admin');
+    res.clearCookie('token', getCookieOptions(true));
+    res.cookie('token', token, getCookieOptions(false));
 
     return res.status(200).json({
       success: true,
@@ -556,18 +764,9 @@ const logoutUser = (req, res) => {
     blacklistToken(token);
   }
 
-  const isProduction = process.env.NODE_ENV === 'production';
-  const cookieOptions = {
-    httpOnly: true,
-    secure: isProduction,
-    sameSite: isProduction ? 'none' : 'lax',
-    expires: new Date(0),
-    maxAge: 0,
-    path: '/',
-  };
-
-  res.clearCookie('token', cookieOptions);
-  res.cookie('token', '', cookieOptions);
+  const clearOptions = getCookieOptions(true);
+  res.clearCookie('token', clearOptions);
+  res.cookie('token', '', clearOptions);
 
   res.status(200).json({
     success: true,
@@ -609,6 +808,41 @@ const getProfile = async (req, res) => {
       await user.save();
     }
 
+    let subscriptionData = null;
+    try {
+      const activeSub = await Subscription.findOne({
+        user: user._id,
+        status: 'active',
+        endDate: { $gte: new Date() },
+      })
+        .sort({ endDate: -1 })
+        .populate('plan', 'code name duration durationDays billingCycle');
+
+      if (activeSub) {
+        const remainingDays = Math.max(
+          0,
+          Math.ceil((new Date(activeSub.endDate) - new Date()) / (1000 * 60 * 60 * 24))
+        );
+        subscriptionData = {
+          _id: activeSub._id,
+          planId: activeSub.plan ? (activeSub.plan._id || activeSub.plan) : undefined,
+          planName: activeSub.planName,
+          code: activeSub.plan ? activeSub.plan.code : undefined,
+          price: Number(activeSub.price !== undefined ? activeSub.price : activeSub.amount) || 0,
+          amount: Number(activeSub.amount) || 0,
+          duration: activeSub.plan ? activeSub.plan.duration : undefined,
+          durationDays: activeSub.plan ? activeSub.plan.durationDays : undefined,
+          billingCycle: activeSub.plan ? activeSub.plan.billingCycle : undefined,
+          status: activeSub.status,
+          paymentStatus: activeSub.paymentStatus,
+          paymentMethod: activeSub.paymentMethod,
+          startDate: formatYMD(activeSub.startDate),
+          endDate: formatYMD(activeSub.endDate),
+          remainingDays,
+        };
+      }
+    } catch (_) {}
+
     res.status(200).json({
       success: true,
       message: 'Profile fetched successfully',
@@ -627,6 +861,7 @@ const getProfile = async (req, res) => {
         address: user.address || '',
         profileImage: user.profileImage || null,
         role: user.role,
+        subscription: subscriptionData,
         createdAt: formatDate(user.createdAt),
         updatedAt: formatDate(user.updatedAt),
       },

@@ -1,5 +1,7 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const Subscription = require('../models/Subscription');
+const { SubscriptionPlan } = require('../models/SubscriptionPlan');
 const { processProfileImage } = require('../utils/imageUploadHelper');
 const { formatDate } = require('../utils/dateAndCategoryHelper');
 const { extractToken, isTokenBlacklisted } = require('../middleware/authMiddleware');
@@ -18,7 +20,7 @@ const formatAdminProfile = (admin) => ({
   businessType: admin.businessType || '',
   city: admin.city || '',
   address: admin.address || '',
-  role: admin.role || 'owner',
+  role: admin.role || 'admin',
   profileImage: admin.profileImage || null,
   createdAt: formatDate(admin.createdAt),
   updatedAt: formatDate(admin.updatedAt),
@@ -40,7 +42,8 @@ const resolveAdminUser = async (req) => {
       token,
       process.env.JWT_SECRET || 'your_super_secret_jwt_key'
     );
-    const user = await User.findById(decoded.id).select('-password');
+    const userIdFromToken = decoded.userId !== undefined ? decoded.userId : decoded.id;
+    const user = await User.findById(userIdFromToken).select('-password');
     return user || null;
   } catch (e) {
     return null;
@@ -200,7 +203,232 @@ const updateAdminProfile = async (req, res) => {
   }
 };
 
+// @desc    Get all users / vendors (Super Admin only - High Security)
+// @route   GET /api/admin/users (or /api/admin/vendors)
+// @access  Private / Super Admin
+const getAllUsers = async (req, res) => {
+  try {
+    const {
+      page = 1,
+      limit,
+      item_per_page,
+      search,
+      role,
+      planId,
+      sortBy = '_id',
+      order = 'desc',
+    } = req.query || {};
+
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.max(1, parseInt(limit || item_per_page, 10) || 20);
+    const skip = (pageNum - 1) * limitNum;
+
+    // Filter query
+    const query = {};
+
+    if (role) {
+      query.role = String(role).trim();
+    }
+
+    if (planId !== undefined && planId !== '') {
+      query.planId = Number(planId);
+    }
+
+    if (search && String(search).trim()) {
+      const term = String(search).trim();
+      const regex = new RegExp(term, 'i');
+      query.$or = [
+        { name: regex },
+        { ownerName: regex },
+        { username: regex },
+        { email: regex },
+        { mobile: regex },
+        { shopName: regex },
+        { city: regex },
+        { businessType: regex },
+      ];
+    }
+
+    const sortOrder = String(order).toLowerCase() === 'asc' ? 1 : -1;
+    const sortOptions = { [sortBy]: sortOrder };
+
+    const total_items = await User.countDocuments(query);
+    const users = await User.find(query)
+      .select('-password')
+      .sort(sortOptions)
+      .skip(skip)
+      .limit(limitNum)
+      .lean();
+
+    // Attach active subscription to each user
+    const usersWithSubscriptions = await Promise.all(
+      users.map(async (u) => {
+        const activeSub = await Subscription.findOne({
+          user: u._id,
+          status: 'active',
+        })
+          .sort({ endDate: -1 })
+          .populate('plan', 'code name duration durationDays billingCycle')
+          .lean();
+
+        let subData = null;
+        if (activeSub) {
+          const now = new Date();
+          const remainingDays = Math.max(
+            0,
+            Math.ceil((new Date(activeSub.endDate) - now) / (1000 * 60 * 60 * 24))
+          );
+          subData = {
+            _id: activeSub._id,
+            planId: activeSub.plan ? (activeSub.plan._id || activeSub.plan) : (u.planId || 1),
+            planName: activeSub.planName || u.currentPlan || 'Free Trial',
+            code: activeSub.plan ? activeSub.plan.code : 'free',
+            price: Number(activeSub.price !== undefined ? activeSub.price : activeSub.amount) || 0,
+            amount: Number(activeSub.amount) || 0,
+            duration: activeSub.plan ? activeSub.plan.duration : '7 Days',
+            durationDays: activeSub.plan ? activeSub.plan.durationDays : 7,
+            billingCycle: activeSub.plan ? activeSub.plan.billingCycle : 'trial',
+            status: activeSub.status,
+            paymentStatus: activeSub.paymentStatus,
+            paymentMethod: activeSub.paymentMethod,
+            startDate: formatDate(activeSub.startDate),
+            endDate: formatDate(activeSub.endDate),
+            remainingDays,
+          };
+        }
+
+        return {
+          _id: u._id,
+          userId: u._id,
+          ownerName: u.ownerName || u.name || '',
+          name: u.name || u.ownerName || '',
+          username: u.username || u.name || u.ownerName || '',
+          email: u.email,
+          mobile: u.mobile,
+          shopName: u.shopName || '',
+          businessType: u.businessType || '',
+          city: u.city || '',
+          address: u.address || '',
+          role: u.role || 'admin',
+          planId: u.planId !== undefined ? u.planId : 1,
+          currentPlan: u.currentPlan || 'Free Trial',
+          profileImage: u.profileImage || null,
+          subscription: subData,
+          createdAt: formatDate(u.createdAt),
+          updatedAt: formatDate(u.updatedAt),
+        };
+      })
+    );
+
+    const total_page = Math.ceil(total_items / limitNum) || 1;
+
+    res.status(200).json({
+      success: true,
+      message: 'Users fetched successfully',
+      pagination: {
+        total_items,
+        total_page,
+        current_page: pageNum,
+        item_per_page: limitNum,
+        has_more: pageNum < total_page,
+      },
+      data: usersWithSubscriptions,
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch users',
+      error: error.message,
+    });
+  }
+};
+
+// @desc    Get single user / vendor by ID (Super Admin only - High Security)
+// @route   GET /api/admin/users/:id (or /api/admin/vendors/:id)
+// @access  Private / Super Admin
+const getUserById = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const numId = Number(id);
+
+    const user = await User.findById(numId).select('-password').lean();
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'User not found',
+      });
+    }
+
+    const activeSub = await Subscription.findOne({
+      user: user._id,
+      status: 'active',
+    })
+      .sort({ endDate: -1 })
+      .populate('plan', 'code name duration durationDays billingCycle')
+      .lean();
+
+    let subData = null;
+    if (activeSub) {
+      const now = new Date();
+      const remainingDays = Math.max(
+        0,
+        Math.ceil((new Date(activeSub.endDate) - now) / (1000 * 60 * 60 * 24))
+      );
+      subData = {
+        _id: activeSub._id,
+        planId: activeSub.plan ? (activeSub.plan._id || activeSub.plan) : (user.planId || 1),
+        planName: activeSub.planName || user.currentPlan || 'Free Trial',
+        code: activeSub.plan ? activeSub.plan.code : 'free',
+        price: Number(activeSub.price !== undefined ? activeSub.price : activeSub.amount) || 0,
+        amount: Number(activeSub.amount) || 0,
+        duration: activeSub.plan ? activeSub.plan.duration : '7 Days',
+        durationDays: activeSub.plan ? activeSub.plan.durationDays : 7,
+        billingCycle: activeSub.plan ? activeSub.plan.billingCycle : 'trial',
+        status: activeSub.status,
+        paymentStatus: activeSub.paymentStatus,
+        paymentMethod: activeSub.paymentMethod,
+        startDate: formatDate(activeSub.startDate),
+        endDate: formatDate(activeSub.endDate),
+        remainingDays,
+      };
+    }
+
+    res.status(200).json({
+      success: true,
+      message: 'User details fetched successfully',
+      data: {
+        _id: user._id,
+        userId: user._id,
+        ownerName: user.ownerName || user.name || '',
+        name: user.name || user.ownerName || '',
+        username: user.username || user.name || user.ownerName || '',
+        email: user.email,
+        mobile: user.mobile,
+        shopName: user.shopName || '',
+        businessType: user.businessType || '',
+        city: user.city || '',
+        address: user.address || '',
+        role: user.role || 'admin',
+        planId: user.planId !== undefined ? user.planId : 1,
+        currentPlan: user.currentPlan || 'Free Trial',
+        profileImage: user.profileImage || null,
+        subscription: subData,
+        createdAt: formatDate(user.createdAt),
+        updatedAt: formatDate(user.updatedAt),
+      },
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch user details',
+      error: error.message,
+    });
+  }
+};
+
 module.exports = {
   getAdminProfile,
   updateAdminProfile,
+  getAllUsers,
+  getUserById,
 };

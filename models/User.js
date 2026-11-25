@@ -71,7 +71,15 @@ const userSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      default: 'owner',
+      default: 'admin',
+    },
+    planId: {
+      type: Number,
+      default: 1,
+    },
+    currentPlan: {
+      type: String,
+      default: 'Free Trial',
     },
     resetPasswordToken: String,
     resetPasswordExpire: Date,
@@ -85,6 +93,8 @@ const userSchema = new mongoose.Schema(
         if (!ret.username) {
           ret.username = ret.name || ret.ownerName || '';
         }
+        if (ret.planId === undefined) ret.planId = 1;
+        if (!ret.currentPlan) ret.currentPlan = 'Free Trial';
         if (ret.createdAt) ret.createdAt = formatDate(ret.createdAt);
         if (ret.updatedAt) ret.updatedAt = formatDate(ret.updatedAt);
         return ret;
@@ -96,6 +106,8 @@ const userSchema = new mongoose.Schema(
         if (!ret.username) {
           ret.username = ret.name || ret.ownerName || '';
         }
+        if (ret.planId === undefined) ret.planId = 1;
+        if (!ret.currentPlan) ret.currentPlan = 'Free Trial';
         if (ret.createdAt) ret.createdAt = formatDate(ret.createdAt);
         if (ret.updatedAt) ret.updatedAt = formatDate(ret.updatedAt);
         return ret;

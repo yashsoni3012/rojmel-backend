@@ -26,6 +26,17 @@ const categorySchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    userId: {
+      type: Number,
+      ref: 'User',
+      index: true,
+      default: null,
+    },
+    isDefault: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
   },
   {
     timestamps: true,
@@ -47,8 +58,8 @@ const categorySchema = new mongoose.Schema(
   }
 );
 
-// Prevent duplicate category names for the same type
-categorySchema.index({ name: 1, type: 1 }, { unique: true });
+// Prevent duplicate category names for the same user and type
+categorySchema.index({ name: 1, type: 1, userId: 1 }, { unique: true });
 
 categorySchema.pre('save', async function () {
   if (this.isNew && !this._id) {

@@ -2,6 +2,7 @@ const Petrol = require('../models/Petrol');
 const Expense = require('../models/Expense');
 const { parseDate, resolveCategory } = require('../utils/dateAndCategoryHelper');
 const { getPaginationParams, formatPagination } = require('../utils/paginationHelper');
+const { getScopeFilter, getAuthUserId } = require('../utils/authHelper');
 
 /**
  * Helper to parse month & year queries (e.g. "November, 2026", "2026-11", month="11", year="2026")
@@ -94,6 +95,8 @@ const getPetrols = async (req, res) => {
     } = req.query;
 
     const filter = {};
+    const userFilter = getScopeFilter(req);
+    Object.assign(filter, userFilter);
 
     // 1. Month / Year filter (e.g., "November, 2026")
     const monthFilter = parseMonthYearFilter(month, year);
@@ -205,7 +208,8 @@ const getPetrolById = async (req, res) => {
       });
     }
 
-    const petrol = await Petrol.findById(petrolId);
+    const userFilter = getScopeFilter(req);
+    const petrol = await Petrol.findOne({ _id: petrolId, ...userFilter });
 
     if (!petrol) {
       return res.status(404).json({
@@ -232,6 +236,7 @@ const getPetrolById = async (req, res) => {
 // @access  Public / Protected
 const createPetrol = async (req, res) => {
   try {
+    const userId = getAuthUserId(req);
     const body = req.body || {};
 
     const date = body.date;
@@ -281,6 +286,7 @@ const createPetrol = async (req, res) => {
     }
 
     const petrolData = {
+      userId,
       date: parseDate(date),
       litres,
       ratePerLitre,
@@ -292,8 +298,9 @@ const createPetrol = async (req, res) => {
 
     // Automatically sync with Expense module under "Petrol" category
     try {
-      const petrolCategoryId = await resolveCategory('Petrol', 'expense');
+      const petrolCategoryId = await resolveCategory('Petrol', 'expense', userId);
       const expense = await Expense.create({
+        userId,
         title: 'Petrol',
         amount: numAmount,
         category: petrolCategoryId,
@@ -310,7 +317,7 @@ const createPetrol = async (req, res) => {
 
     // Link back to petrol in expense record
     if (petrol.expenseId) {
-      await Expense.findByIdAndUpdate(petrol.expenseId, { petrolId: petrol._id });
+      await Expense.findOneAndUpdate({ _id: petrol.expenseId, userId }, { petrolId: petrol._id });
     }
 
     res.status(201).json({
@@ -340,7 +347,8 @@ const updatePetrol = async (req, res) => {
       });
     }
 
-    const petrol = await Petrol.findById(petrolId);
+    const userFilter = getScopeFilter(req);
+    const petrol = await Petrol.findOne({ _id: petrolId, ...userFilter });
 
     if (!petrol) {
       return res.status(404).json({
@@ -407,15 +415,19 @@ const updatePetrol = async (req, res) => {
     // Sync updates to associated Expense entry
     try {
       if (updatedPetrol.expenseId) {
-        await Expense.findByIdAndUpdate(updatedPetrol.expenseId, {
-          amount: updatedPetrol.amount,
-          date: updatedPetrol.date,
-          paymentMode: updatedPetrol.paymentMode,
-          notes: updatedPetrol.notes || 'Petrol refill',
-        });
+        await Expense.findOneAndUpdate(
+          { _id: updatedPetrol.expenseId, ...userFilter },
+          {
+            amount: updatedPetrol.amount,
+            date: updatedPetrol.date,
+            paymentMode: updatedPetrol.paymentMode,
+            notes: updatedPetrol.notes || 'Petrol refill',
+          }
+        );
       } else {
-        const petrolCategoryId = await resolveCategory('Petrol', 'expense');
+        const petrolCategoryId = await resolveCategory('Petrol', 'expense', updatedPetrol.userId);
         const expense = await Expense.create({
+          userId: updatedPetrol.userId,
           title: 'Petrol',
           amount: updatedPetrol.amount,
           category: petrolCategoryId,
@@ -458,7 +470,8 @@ const deletePetrol = async (req, res) => {
       });
     }
 
-    const petrol = await Petrol.findById(petrolId);
+    const userFilter = getScopeFilter(req);
+    const petrol = await Petrol.findOne({ _id: petrolId, ...userFilter });
 
     if (!petrol) {
       return res.status(404).json({
@@ -470,14 +483,14 @@ const deletePetrol = async (req, res) => {
     // Automatically remove associated Expense entry
     try {
       if (petrol.expenseId) {
-        await Expense.findByIdAndDelete(petrol.expenseId);
+        await Expense.findOneAndDelete({ _id: petrol.expenseId, ...userFilter });
       }
-      await Expense.deleteMany({ petrolId: petrolId });
+      await Expense.deleteMany({ petrolId: petrolId, ...userFilter });
     } catch (syncErr) {
       console.error('Expense sync notice on delete:', syncErr.message);
     }
 
-    await Petrol.findByIdAndDelete(petrolId);
+    await Petrol.findOneAndDelete({ _id: petrolId, ...userFilter });
 
     res.status(200).json({
       success: true,
@@ -500,6 +513,8 @@ const getPetrolStats = async (req, res) => {
   try {
     const { startDate, endDate, month, year } = req.query;
     const match = {};
+    const userFilter = getScopeFilter(req);
+    Object.assign(match, userFilter);
 
     const monthFilter = parseMonthYearFilter(month, year);
     if (monthFilter) {

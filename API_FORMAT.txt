@@ -74,14 +74,21 @@ Endpoint : POST /api/auth/register
 Headers  : Content-Type: application/json (or multipart/form-data)
 
 Request Body Fields:
-  - ownerName       : string  (required)  -> Full name of owner (minimum 2 characters)
-  - email           : string  (required)  -> Valid email address format (must be unique)
-  - mobile          : string  (required)  -> Exactly 10 digits number (must be unique)
+  - ownerName       : string  (required)  -> Full name of owner (minimum 2 characters) [alias: name]
+  - email           : string  (required)  -> Valid email address format (must be unique) [alias: emailAddress]
+  - mobile          : string  (required)  -> Exactly 10 digits number (must be unique) [alias: mobileNumber, phone]
   - password        : string  (required)  -> Password (minimum 6 characters)
   - confirmPassword : string  (required)  -> Must match password exactly
-  - shopName        : string  (optional)  -> Name of the shop / store
-  - businessType    : string  (optional)  -> Type of business (e.g., "Grocery", "Kirana")
-  - city            : string  (optional)  -> City / Location
+  - shopName        : string  (optional)  -> Name of the shop / store [alias: businessName, shop]
+  - businessType    : string  (optional)  -> Type of business (e.g., "Grocery / Kirana Store", "Retail Shop")
+  - city            : string  (optional)  -> City / Location (e.g., "Ahmedabad")
+  - address         : string  (optional)  -> Full address (e.g., "Maninagar, Ahmedabad")
+  - planId / plan   : number|string (optional) -> Plan ID (1, 2, 3, 4) or code ("free", "monthly", "quarterly", "half_yearly")
+                                                   * NOTE: If omitted, the system AUTOMATICALLY allots the
+                                                     7-Day Free Trial (₹0) plan by default!
+  - paymentMethod   : string  (optional)  -> "free", "cash", "upi", "card", "online" (default: "free" for trial, "online" for paid)
+  - paymentStatus   : string  (optional)  -> "paid", "pending", "not_required"
+  - couponCode      : string  (optional)  -> Coupon code if applicable
 
 Validation Rules & Error Messages:
   - Mobile not 10 digits        -> 400 "Mobile number must be exactly 10 digits"
@@ -92,7 +99,7 @@ Validation Rules & Error Messages:
   - Duplicate email             -> 409 "User already exists with this email address"
   - Duplicate mobile            -> 409 "User already exists with this mobile number"
 
-Request Body Example:
+Request Body Example (Free Trial - default):
 {
   "ownerName": "Yash Ranpura",
   "email": "yash@gmail.com",
@@ -100,8 +107,10 @@ Request Body Example:
   "password": "Strong@123",
   "confirmPassword": "Strong@123",
   "shopName": "Yash General Store",
-  "businessType": "Grocery",
-  "city": "Ahmedabad"
+  "businessType": "Grocery / Kirana Store",
+  "city": "Ahmedabad",
+  "address": "Maninagar, Ahmedabad",
+  "planId": 1
 }
 
 Success Response (201 Created):
@@ -110,14 +119,37 @@ Success Response (201 Created):
   "message": "User registered successfully",
   "data": {
     "_id": 1,
+    "userId": 1,
     "ownerName": "Yash Ranpura",
+    "name": "Yash Ranpura",
+    "username": "Yash Ranpura",
     "email": "yash@gmail.com",
     "mobile": "9876543210",
     "shopName": "Yash General Store",
-    "businessType": "Grocery",
+    "businessType": "Grocery / Kirana Store",
     "city": "Ahmedabad",
-    "role": "owner",
-    "createdAt": "14-11-2026 02:07 PM"
+    "address": "Maninagar, Ahmedabad",
+    "role": "admin",
+    "profileImage": null,
+    "createdAt": "25-11-2026 11:30 AM",
+    "updatedAt": "25-11-2026 11:30 AM",
+    "subscription": {
+      "_id": 1,
+      "planId": 1,
+      "planName": "Free Trial",
+      "code": "free",
+      "price": 0,
+      "amount": 0,
+      "duration": "7 Days",
+      "durationDays": 7,
+      "billingCycle": "trial",
+      "status": "active",
+      "paymentStatus": "not_required",
+      "paymentMethod": "free",
+      "startDate": "2026-11-25",
+      "endDate": "2026-12-02",
+      "remainingDays": 7
+    }
   }
 }
 * Cookie Header: Set-Cookie: token=<JWT_TOKEN>; HttpOnly; Path=/; SameSite=Lax (Token is stored in secure HttpOnly cookie, not shown in response body preview)
@@ -149,7 +181,7 @@ Success Response (200 OK):
     "shopName": "Yash General Store",
     "businessType": "Grocery",
     "city": "Ahmedabad",
-    "role": "owner",
+    "role": "admin",
     "createdAt": "14-11-2026 02:07 PM"
   }
 }
@@ -235,7 +267,7 @@ Success Response (200 OK):
     "shopName": "Yash General Store",
     "businessType": "Grocery",
     "city": "Ahmedabad",
-    "role": "owner"
+    "role": "admin"
   }
 }
 * Cookie Header: Sets fresh secure HttpOnly cookie
@@ -303,7 +335,7 @@ Success Response (200 OK):
     "shopName": "Yash General Store",
     "businessType": "Grocery",
     "city": "Ahmedabad",
-    "role": "owner",
+    "role": "admin",
     "createdAt": "14-11-2026 02:07 PM",
     "updatedAt": "14-11-2026 02:07 PM"
   }
@@ -332,7 +364,7 @@ Success Response (200 OK):
     "businessType": "Grocery",
     "city": "ahmedabad",
     "address": "Shop No. 12, Yash Complex, Near Cross Road, Ahmedabad - 380015",
-    "role": "owner",
+    "role": "admin",
     "profileImage": "http://localhost:5000/uploads/profiles/profile-3-1731584420000.jpg",
     "createdAt": "14-11-2026 03:03 PM",
     "updatedAt": "14-11-2026 03:03 PM"
@@ -383,7 +415,7 @@ Success Response (200 OK):
     "businessType": "Grocery",
     "city": "ahmedabad",
     "address": "Shop No. 12, Yash Complex, Near Cross Road, Ahmedabad - 380015",
-    "role": "owner",
+    "role": "admin",
     "profileImage": "http://localhost:5000/uploads/profiles/profile-3-1731584420000.jpg",
     "createdAt": "14-11-2026 03:03 PM",
     "updatedAt": "14-11-2026 04:33 PM"
@@ -394,6 +426,179 @@ Unauthorized Response (401 Unauthorized - when cookie removed or missing):
 {
   "success": false,
   "message": "Authentication required"
+}
+
+
+[2.3] GET ALL USERS / VENDORS (HIGH SECURITY - SUPER ADMIN ONLY)
+Endpoint : GET /api/admin/users   (Aliases: /api/admin/vendors, /api/users, /api/vendors)
+Access   : Private (Requires logged-in user with role: "super_admin" or "admin")
+Headers  : Authorization: Bearer <SUPER_ADMIN_TOKEN> (or HttpOnly Cookie: token=<SUPER_ADMIN_TOKEN>)
+
+Security Rules:
+  - If token is missing, expired, invalid, or belongs to a non-super_admin user (e.g. role: "owner"):
+    Returns 401 Unauthorized:
+    {
+      "success": false,
+      "message": "Authentication required"
+    }
+
+Query Parameters (Optional):
+  - page                   : number  (optional, default: 1)
+  - item_per_page / limit  : number  (optional, default: 20)
+  - search                 : string  (optional) -> Search by name, ownerName, email, mobile, shopName, city, businessType
+  - role                   : string  (optional) -> Filter by role (e.g. "owner", "super_admin")
+  - planId                 : number  (optional) -> Filter by plan ID (1, 2, 3, 4)
+  - sortBy                 : string  (optional, default: "_id")
+  - order                  : string  (optional, default: "desc")
+
+Example URL:
+  http://localhost:5000/api/admin/users?page=1&item_per_page=20
+
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "Users fetched successfully",
+  "pagination": {
+    "total_items": 4,
+    "total_page": 1,
+    "current_page": 1,
+    "item_per_page": 20,
+    "has_more": false
+  },
+  "data": [
+    {
+      "_id": 4,
+      "userId": 4,
+      "ownerName": "Yash Ranpura",
+      "name": "Yash Ranpura",
+      "username": "Yash Ranpura",
+      "email": "admin@rojmel.com",
+      "mobile": "9876543210",
+      "shopName": "",
+      "businessType": "",
+      "city": "",
+      "address": "",
+      "role": "super_admin",
+      "planId": 1,
+      "currentPlan": "Free Trial",
+      "profileImage": "https://example.com/avatar.png",
+      "subscription": {
+        "_id": 7,
+        "planId": 1,
+        "planName": "Free Trial",
+        "code": "free",
+        "price": 0,
+        "amount": 0,
+        "duration": "7 Days",
+        "durationDays": 7,
+        "billingCycle": "trial",
+        "status": "active",
+        "paymentStatus": "not_required",
+        "paymentMethod": "free",
+        "startDate": "25-11-2026 11:41 AM",
+        "endDate": "02-12-2026 11:41 AM",
+        "remainingDays": 7
+      },
+      "createdAt": "14-11-2026 03:18 PM",
+      "updatedAt": "25-11-2026 11:41 AM"
+    },
+    {
+      "_id": 1,
+      "userId": 1,
+      "ownerName": "Yash Ranpura",
+      "name": "Yash Ranpura",
+      "username": "Yash Ranpura",
+      "email": "yash@gmail.com",
+      "mobile": "9876543210",
+      "shopName": "Yash General Store",
+      "businessType": "Grocery / Kirana Store",
+      "city": "Ahmedabad",
+      "address": "Maninagar, Ahmedabad",
+      "role": "admin",
+      "planId": 1,
+      "currentPlan": "Free Trial",
+      "profileImage": null,
+      "subscription": {
+        "_id": 2,
+        "planId": 1,
+        "planName": "Free Trial",
+        "code": "free",
+        "price": 0,
+        "amount": 0,
+        "duration": "7 Days",
+        "durationDays": 7,
+        "billingCycle": "trial",
+        "status": "active",
+        "paymentStatus": "not_required",
+        "paymentMethod": "free",
+        "startDate": "25-11-2026 11:41 AM",
+        "endDate": "02-12-2026 11:41 AM",
+        "remainingDays": 7
+      },
+      "createdAt": "14-11-2026 02:07 PM",
+      "updatedAt": "25-11-2026 11:41 AM"
+    }
+  ]
+}
+
+Unauthorized Response (401 Unauthorized - when token is missing or user is not super_admin):
+{
+  "success": false,
+  "message": "Authentication required"
+}
+
+
+[2.4] GET SINGLE USER / VENDOR BY ID (HIGH SECURITY - SUPER ADMIN ONLY)
+Endpoint : GET /api/admin/users/:id   (Aliases: /api/admin/vendors/:id, /api/users/:id, /api/vendors/:id)
+Access   : Private (Requires role: "super_admin")
+Headers  : Authorization: Bearer <SUPER_ADMIN_TOKEN> (or Cookie: token=<SUPER_ADMIN_TOKEN>)
+
+Success Response (200 OK):
+{
+  "success": true,
+  "message": "User details fetched successfully",
+  "data": {
+    "_id": 1,
+    "userId": 1,
+    "ownerName": "Yash Ranpura",
+    "name": "Yash Ranpura",
+    "username": "Yash Ranpura",
+    "email": "yash@gmail.com",
+    "mobile": "9876543210",
+    "shopName": "Yash General Store",
+    "businessType": "Grocery / Kirana Store",
+    "city": "Ahmedabad",
+    "address": "Maninagar, Ahmedabad",
+    "role": "admin",
+    "planId": 1,
+    "currentPlan": "Free Trial",
+    "profileImage": null,
+    "subscription": {
+      "_id": 2,
+      "planId": 1,
+      "planName": "Free Trial",
+      "code": "free",
+      "price": 0,
+      "amount": 0,
+      "duration": "7 Days",
+      "durationDays": 7,
+      "billingCycle": "trial",
+      "status": "active",
+      "paymentStatus": "not_required",
+      "paymentMethod": "free",
+      "startDate": "25-11-2026 11:41 AM",
+      "endDate": "02-12-2026 11:41 AM",
+      "remainingDays": 7
+    },
+    "createdAt": "14-11-2026 02:07 PM",
+    "updatedAt": "25-11-2026 11:41 AM"
+  }
+}
+
+User Not Found Response (404 Not Found):
+{
+  "success": false,
+  "message": "User not found"
 }
 
 

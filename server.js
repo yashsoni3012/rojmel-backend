@@ -96,8 +96,16 @@ const apiEndpointsHandler = (req, res) => {
       forgotPassword: '/api/auth/forgot-password',
       resetPassword: '/api/auth/reset-password/:token',
       changePassword: '/api/auth/change-password',
+      profile: '/api/auth/profile',
+    },
+    adminRoutes: {
+      getAllUsers: '/api/admin/users',
+      getUserById: '/api/admin/users/:id',
+      getAllVendors: '/api/admin/vendors',
+      getVendorById: '/api/admin/vendors/:id',
       getProfile: '/api/admin/profile',
       updateProfile: '/api/admin/profile',
+      changePassword: '/api/admin/change-password',
     },
     userRoutes: {
       categories: '/api/categories',
@@ -116,6 +124,7 @@ const apiEndpointsHandler = (req, res) => {
       savingsStats: '/api/savings/stats/summary',
       dayByDayStats: '/api/day-by-day/stats/summary',
       contactUs: '/api/contact-us',
+      contactUsBusinessTypes: '/api/contact-us/business-types',
     },
   });
 };
@@ -127,6 +136,8 @@ app.get('/api', apiEndpointsHandler);
 // API Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/users', adminRoutes);
+app.use('/api/vendors', adminRoutes);
 app.use('/api/categories', categoryRoutes);
 app.use('/api/incomes', incomeRoutes);
 app.use('/api/expenses', expenseRoutes);

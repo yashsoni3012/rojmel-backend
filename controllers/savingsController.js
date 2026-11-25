@@ -2,6 +2,7 @@ const Savings = require('../models/Savings');
 const Category = require('../models/Category');
 const { parseDate, resolveCategory } = require('../utils/dateAndCategoryHelper');
 const { getPaginationParams, formatPagination } = require('../utils/paginationHelper');
+const { getScopeFilter, getAuthUserId } = require('../utils/authHelper');
 
 /**
  * Helper to parse month & year queries (e.g. "November, 2026", "2026-11", month="11", year="2026")
@@ -95,6 +96,8 @@ const getSavings = async (req, res) => {
     } = req.query;
 
     const filter = {};
+    const userFilter = getScopeFilter(req);
+    Object.assign(filter, userFilter);
 
     // 1. Month / Year filter (e.g. "November, 2026")
     const monthFilter = parseMonthYearFilter(month, year);
@@ -117,7 +120,7 @@ const getSavings = async (req, res) => {
 
     // 3. Category filter (by ID or name)
     if (category) {
-      const resolvedCatId = await resolveCategory(category, 'savings');
+      const resolvedCatId = await resolveCategory(category, 'savings', req.user?.userId);
       if (resolvedCatId) {
         filter.category = resolvedCatId;
       }
@@ -133,10 +136,13 @@ const getSavings = async (req, res) => {
       const trimmedSearch = String(search).trim();
       const numSearch = Number(trimmedSearch);
 
-      // Search matching categories
-      const matchingCats = await Category.find({
+      // Search matching categories scoped to current user + defaults
+      const authUserId = getAuthUserId(req);
+      const catQuery = {
         name: { $regex: trimmedSearch, $options: 'i' },
-      }).select('_id');
+        $or: [{ userId: authUserId }, { isDefault: true }, { userId: null }],
+      };
+      const matchingCats = await Category.find(catQuery).select('_id');
       const catIds = matchingCats.map((c) => c._id);
 
       const orConditions = [
@@ -208,7 +214,8 @@ const getSavingsById = async (req, res) => {
       });
     }
 
-    const savings = await Savings.findById(savingsId).populate('category', 'name');
+    const userFilter = getScopeFilter(req);
+    const savings = await Savings.findOne({ _id: savingsId, ...userFilter }).populate('category', 'name');
 
     if (!savings) {
       return res.status(404).json({
@@ -235,6 +242,7 @@ const getSavingsById = async (req, res) => {
 // @access  Public / Protected
 const createSavings = async (req, res) => {
   try {
+    const userId = getAuthUserId(req);
     const { date, category, amount, totalAmount, notes, note, description, paymentMode } = req.body || {};
 
     const rawAmount = amount ?? totalAmount;
@@ -261,7 +269,7 @@ const createSavings = async (req, res) => {
     }
 
     // Resolves category foreign key object ID (finds existing or creates with type 'savings')
-    const categoryId = await resolveCategory(category, 'savings');
+    const categoryId = await resolveCategory(category, 'savings', userId);
     if (!categoryId) {
       return res.status(404).json({
         success: false,
@@ -270,6 +278,7 @@ const createSavings = async (req, res) => {
     }
 
     const savings = await Savings.create({
+      userId,
       date: parseDate(date),
       category: categoryId,
       amount: numAmount,
@@ -306,7 +315,8 @@ const updateSavings = async (req, res) => {
       });
     }
 
-    const savings = await Savings.findById(savingsId);
+    const userFilter = getScopeFilter(req);
+    const savings = await Savings.findOne({ _id: savingsId, ...userFilter });
 
     if (!savings) {
       return res.status(404).json({
@@ -318,7 +328,7 @@ const updateSavings = async (req, res) => {
     const { date, category, amount, totalAmount, notes, note, description, paymentMode } = req.body || {};
 
     if (category !== undefined) {
-      const categoryId = await resolveCategory(category, 'savings');
+      const categoryId = await resolveCategory(category, 'savings', savings.userId);
       if (!categoryId) {
         return res.status(404).json({
           success: false,
@@ -376,7 +386,8 @@ const deleteSavings = async (req, res) => {
       });
     }
 
-    const savings = await Savings.findById(savingsId);
+    const userFilter = getScopeFilter(req);
+    const savings = await Savings.findOneAndDelete({ _id: savingsId, ...userFilter });
 
     if (!savings) {
       return res.status(404).json({
@@ -384,8 +395,6 @@ const deleteSavings = async (req, res) => {
         message: 'Savings entry not found',
       });
     }
-
-    await Savings.findByIdAndDelete(savingsId);
 
     res.status(200).json({
       success: true,
@@ -408,6 +417,8 @@ const getSavingsStats = async (req, res) => {
   try {
     const { startDate, endDate, month, year } = req.query;
     const match = {};
+    const userFilter = getScopeFilter(req);
+    Object.assign(match, userFilter);
 
     const monthFilter = parseMonthYearFilter(month, year);
     if (monthFilter) {

@@ -7,6 +7,12 @@ const expenseSchema = new mongoose.Schema(
     _id: {
       type: Number,
     },
+    userId: {
+      type: Number,
+      ref: 'User',
+      required: [true, 'User ID is required'],
+      index: true,
+    },
     title: {
       type: String,
       trim: true,
@@ -66,6 +72,8 @@ const expenseSchema = new mongoose.Schema(
 );
 
 // Indexes for fast lookup & filtering
+expenseSchema.index({ userId: 1, date: -1 });
+expenseSchema.index({ userId: 1, category: 1 });
 expenseSchema.index({ date: -1 });
 expenseSchema.index({ category: 1 });
 

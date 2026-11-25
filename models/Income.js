@@ -7,6 +7,12 @@ const incomeSchema = new mongoose.Schema(
     _id: {
       type: Number,
     },
+    userId: {
+      type: Number,
+      ref: 'User',
+      required: [true, 'User ID is required'],
+      index: true,
+    },
     title: {
       type: String,
       trim: true,
@@ -61,6 +67,8 @@ const incomeSchema = new mongoose.Schema(
 );
 
 // Indexes
+incomeSchema.index({ userId: 1, date: -1 });
+incomeSchema.index({ userId: 1, category: 1 });
 incomeSchema.index({ date: -1 });
 incomeSchema.index({ category: 1 });
 

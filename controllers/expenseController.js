@@ -1,11 +1,12 @@
-﻿const Expense = require('../models/Expense');
+const Expense = require('../models/Expense');
 const Category = require('../models/Category');
 const { parseDate, resolveCategory } = require('../utils/dateAndCategoryHelper');
 const { getPaginationParams, formatPagination } = require('../utils/paginationHelper');
+const { getScopeFilter, getAuthUserId } = require('../utils/authHelper');
 
 // @desc    Get all expense entries with filters & pagination
 // @route   GET /api/expenses
-// @access  Public
+// @access  Public / Protected
 const getExpenses = async (req, res) => {
   try {
     const {
@@ -21,7 +22,8 @@ const getExpenses = async (req, res) => {
       order = 'desc',
     } = req.query;
 
-    const filter = {};
+    const userFilter = getScopeFilter(req);
+    const filter = { ...userFilter };
 
     // Date range filter (supports DD-MM-YYYY, YYYY-MM-DD, etc.)
     if (startDate || endDate) {
@@ -38,7 +40,7 @@ const getExpenses = async (req, res) => {
 
     // Category filter (handles category ID number, string ID, or category name)
     if (category) {
-      const resolvedCatId = await resolveCategory(category, 'expense');
+      const resolvedCatId = await resolveCategory(category, 'expense', getAuthUserId(req));
       if (resolvedCatId) {
         filter.category = resolvedCatId;
       }
@@ -79,13 +81,9 @@ const getExpenses = async (req, res) => {
     const totalExpenses = totalAmountAgg.length > 0 ? totalAmountAgg[0].total : 0;
     const pagInfo = formatPagination(totalItems, currentPage, itemPerPage);
 
-    // Calculate daily average (default based on 30-day month as shown in UI)
-    const dailyAverage = Math.round((totalExpenses / 30) * 100) / 100;
-
     res.status(200).json({
       success: true,
       totalExpenses,
-      dailyAverage,
       ...pagInfo,
       data: expenses,
     });
@@ -100,7 +98,7 @@ const getExpenses = async (req, res) => {
 
 // @desc    Get single expense by ID
 // @route   GET /api/expenses/:id
-// @access  Public
+// @access  Public / Protected
 const getExpenseById = async (req, res) => {
   try {
     const expenseId = Number(req.params.id);
@@ -111,7 +109,8 @@ const getExpenseById = async (req, res) => {
       });
     }
 
-    const expense = await Expense.findById(expenseId).populate('category', 'name');
+    const userFilter = getScopeFilter(req);
+    const expense = await Expense.findOne({ _id: expenseId, ...userFilter }).populate('category', 'name');
 
     if (!expense) {
       return res.status(404).json({
@@ -135,7 +134,7 @@ const getExpenseById = async (req, res) => {
 
 // @desc    Create a new expense entry
 // @route   POST /api/expenses
-// @access  Public
+// @access  Public / Protected
 const createExpense = async (req, res) => {
   try {
     const { title, amount, category, date, paymentMode, notes, note, description } = req.body || {};
@@ -162,8 +161,10 @@ const createExpense = async (req, res) => {
       });
     }
 
+    const userId = getAuthUserId(req);
+
     // Resolves whether frontend passes numeric ID, string ID, name ("Food"), or object
-    const categoryId = await resolveCategory(category, 'expense');
+    const categoryId = await resolveCategory(category, 'expense', userId);
     if (!categoryId) {
       return res.status(404).json({
         success: false,
@@ -172,6 +173,7 @@ const createExpense = async (req, res) => {
     }
 
     const expense = await Expense.create({
+      userId,
       title: title || notes || note || description || '',
       amount: numAmount,
       category: categoryId,
@@ -198,7 +200,7 @@ const createExpense = async (req, res) => {
 
 // @desc    Update expense entry (PATCH)
 // @route   PATCH /api/expenses/:id
-// @access  Public
+// @access  Public / Protected
 const updateExpense = async (req, res) => {
   try {
     const expenseId = Number(req.params.id);
@@ -211,7 +213,8 @@ const updateExpense = async (req, res) => {
 
     const { title, amount, category, date, paymentMode, notes, note, description } = req.body || {};
 
-    const expense = await Expense.findById(expenseId);
+    const userFilter = getScopeFilter(req);
+    const expense = await Expense.findOne({ _id: expenseId, ...userFilter });
 
     if (!expense) {
       return res.status(404).json({
@@ -221,7 +224,7 @@ const updateExpense = async (req, res) => {
     }
 
     if (category !== undefined) {
-      const categoryId = await resolveCategory(category, 'expense');
+      const categoryId = await resolveCategory(category, 'expense', getAuthUserId(req));
       if (!categoryId) {
         return res.status(404).json({
           success: false,
@@ -258,7 +261,7 @@ const updateExpense = async (req, res) => {
 
 // @desc    Delete expense entry
 // @route   DELETE /api/expenses/:id
-// @access  Public
+// @access  Public / Protected
 const deleteExpense = async (req, res) => {
   try {
     const expenseId = Number(req.params.id);
@@ -269,7 +272,8 @@ const deleteExpense = async (req, res) => {
       });
     }
 
-    const expense = await Expense.findById(expenseId);
+    const userFilter = getScopeFilter(req);
+    const expense = await Expense.findOneAndDelete({ _id: expenseId, ...userFilter });
 
     if (!expense) {
       return res.status(404).json({
@@ -277,8 +281,6 @@ const deleteExpense = async (req, res) => {
         message: 'Expense entry not found',
       });
     }
-
-    await Expense.findByIdAndDelete(expenseId);
 
     res.status(200).json({
       success: true,
@@ -296,11 +298,12 @@ const deleteExpense = async (req, res) => {
 
 // @desc    Get summary / statistics of expenses
 // @route   GET /api/expenses/stats/summary
-// @access  Public
+// @access  Public / Protected
 const getExpenseStats = async (req, res) => {
   try {
     const { startDate, endDate } = req.query;
-    const match = {};
+    const userFilter = getScopeFilter(req);
+    const match = { ...userFilter };
 
     if (startDate || endDate) {
       match.date = {};
@@ -366,4 +369,3 @@ module.exports = {
   deleteExpense,
   getExpenseStats,
 };
-

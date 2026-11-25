@@ -15,14 +15,13 @@ const formatYMD = (date) => {
 };
 
 /**
- * Resolves current user ID from auth token or defaults to primary app user (yashranpura3@gmail.com)
+ * Resolves current user ID from auth token
  */
 const resolveUserId = async (req) => {
-  if (req.user && req.user._id) return req.user._id;
-  const primary = await User.findOne({ email: 'yashranpura3@gmail.com' });
-  if (primary) return primary._id;
-  const anyUser = await User.findOne();
-  return anyUser ? anyUser._id : null;
+  if (req.user && (req.user.userId || req.user._id)) {
+    return req.user.userId || req.user._id;
+  }
+  return null;
 };
 
 /**
@@ -658,6 +657,7 @@ const purchaseSubscription = async (req, res) => {
     }
 
     const subscription = await Subscription.create({
+      userId,
       user: userId,
       plan: plan._id,
       planName: plan.name,

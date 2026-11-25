@@ -7,6 +7,12 @@ const petrolSchema = new mongoose.Schema(
     _id: {
       type: Number,
     },
+    userId: {
+      type: Number,
+      ref: 'User',
+      required: [true, 'User ID is required'],
+      index: true,
+    },
     date: {
       type: Date,
       required: [true, 'Date is required'],
@@ -89,6 +95,7 @@ const petrolSchema = new mongoose.Schema(
 );
 
 // Indexes for fast lookup & filtering
+petrolSchema.index({ userId: 1, date: -1 });
 petrolSchema.index({ date: -1 });
 petrolSchema.index({ createdAt: -1 });
 

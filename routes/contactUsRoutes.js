@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const { requireSuperAdmin } = require('../middleware/authMiddleware');
 const {
   getBusinessTypes,
   submitContactUs,
@@ -12,16 +13,16 @@ const {
 // Dropdown options
 router.get('/business-types', getBusinessTypes);
 
-// Submit inquiry (Public) and View inquiries
+// Submit inquiry (Public) and View inquiries (Super Admin only)
 router.route('/')
   .post(submitContactUs)
-  .get(getContactUsList);
+  .get(requireSuperAdmin, getContactUsList);
 
-// Single inquiry operations
+// Single inquiry operations (Super Admin only)
 router.route('/:id')
-  .get(getContactUsById)
-  .patch(updateContactUsStatus)
-  .put(updateContactUsStatus)
-  .delete(deleteContactUs);
+  .get(requireSuperAdmin, getContactUsById)
+  .patch(requireSuperAdmin, updateContactUsStatus)
+  .put(requireSuperAdmin, updateContactUsStatus)
+  .delete(requireSuperAdmin, deleteContactUs);
 
 module.exports = router;

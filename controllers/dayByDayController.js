@@ -3,6 +3,7 @@ const Expense = require('../models/Expense');
 const Savings = require('../models/Savings');
 const { parseDate } = require('../utils/dateAndCategoryHelper');
 const { getPaginationParams, formatPagination } = require('../utils/paginationHelper');
+const { getScopeFilter } = require('../utils/authHelper');
 
 /**
  * Helper to get YYYY-MM-DD in Asia/Kolkata timezone
@@ -155,11 +156,14 @@ const getDayByDay = async (req, res) => {
       }
     }
 
+    const userFilter = getScopeFilter(req);
+    const queryFilter = { ...dateFilter, ...userFilter };
+
     // Fetch all 3 collections concurrently for the date range
     const [incomes, expenses, savings] = await Promise.all([
-      Income.find(dateFilter).populate('category', 'name').sort({ date: -1, _id: -1 }),
-      Expense.find(dateFilter).populate('category', 'name').sort({ date: -1, _id: -1 }),
-      Savings.find(dateFilter).populate('category', 'name').sort({ date: -1, _id: -1 }),
+      Income.find(queryFilter).populate('category', 'name').sort({ date: -1, _id: -1 }),
+      Expense.find(queryFilter).populate('category', 'name').sort({ date: -1, _id: -1 }),
+      Savings.find(queryFilter).populate('category', 'name').sort({ date: -1, _id: -1 }),
     ]);
 
     // Group entries day by day
@@ -389,17 +393,20 @@ const getDayByDayStats = async (req, res) => {
       }
     }
 
+    const userFilter = getScopeFilter(req);
+    const match = { ...dateFilter, ...userFilter };
+
     const [incomeAgg, expenseAgg, savingsAgg] = await Promise.all([
       Income.aggregate([
-        { $match: dateFilter },
+        { $match: match },
         { $group: { _id: null, total: { $sum: '$amount' }, count: { $sum: 1 } } },
       ]),
       Expense.aggregate([
-        { $match: dateFilter },
+        { $match: match },
         { $group: { _id: null, total: { $sum: '$amount' }, count: { $sum: 1 } } },
       ]),
       Savings.aggregate([
-        { $match: dateFilter },
+        { $match: match },
         { $group: { _id: null, total: { $sum: '$amount' }, count: { $sum: 1 } } },
       ]),
     ]);
@@ -450,7 +457,8 @@ const getDayDetails = async (req, res) => {
     const endOfDay = new Date(targetDate);
     endOfDay.setHours(23, 59, 59, 999);
 
-    const filter = { date: { $gte: startOfDay, $lte: endOfDay } };
+    const userFilter = getScopeFilter(req);
+    const filter = { date: { $gte: startOfDay, $lte: endOfDay }, ...userFilter };
 
     const [incomes, expenses, savings] = await Promise.all([
       Income.find(filter).populate('category', 'name').sort({ _id: -1 }),

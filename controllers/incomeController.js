@@ -1,11 +1,12 @@
-﻿const Income = require('../models/Income');
+const Income = require('../models/Income');
 const Category = require('../models/Category');
 const { parseDate, resolveCategory } = require('../utils/dateAndCategoryHelper');
 const { getPaginationParams, formatPagination } = require('../utils/paginationHelper');
+const { getScopeFilter, getAuthUserId } = require('../utils/authHelper');
 
 // @desc    Get all income entries with filters & pagination
 // @route   GET /api/incomes
-// @access  Public
+// @access  Public / Protected
 const getIncomes = async (req, res) => {
   try {
     const {
@@ -21,7 +22,8 @@ const getIncomes = async (req, res) => {
       order = 'desc',
     } = req.query;
 
-    const filter = {};
+    const userFilter = getScopeFilter(req);
+    const filter = { ...userFilter };
 
     // Date range filter (supports DD-MM-YYYY, YYYY-MM-DD, etc.)
     if (startDate || endDate) {
@@ -38,7 +40,7 @@ const getIncomes = async (req, res) => {
 
     // Category filter (handles category ID number, string ID, or category name)
     if (category) {
-      const resolvedCatId = await resolveCategory(category, 'income');
+      const resolvedCatId = await resolveCategory(category, 'income', getAuthUserId(req));
       if (resolvedCatId) {
         filter.category = resolvedCatId;
       }
@@ -96,7 +98,7 @@ const getIncomes = async (req, res) => {
 
 // @desc    Get single income by ID
 // @route   GET /api/incomes/:id
-// @access  Public
+// @access  Public / Protected
 const getIncomeById = async (req, res) => {
   try {
     const incomeId = Number(req.params.id);
@@ -107,7 +109,8 @@ const getIncomeById = async (req, res) => {
       });
     }
 
-    const income = await Income.findById(incomeId).populate('category', 'name');
+    const userFilter = getScopeFilter(req);
+    const income = await Income.findOne({ _id: incomeId, ...userFilter }).populate('category', 'name');
 
     if (!income) {
       return res.status(404).json({
@@ -131,7 +134,7 @@ const getIncomeById = async (req, res) => {
 
 // @desc    Create a new income entry
 // @route   POST /api/incomes
-// @access  Public
+// @access  Public / Protected
 const createIncome = async (req, res) => {
   try {
     const { title, amount, category, date, paymentMode, notes, note, description } = req.body || {};
@@ -158,8 +161,10 @@ const createIncome = async (req, res) => {
       });
     }
 
+    const userId = getAuthUserId(req);
+
     // Resolves whether frontend passes numeric ID, string ID, name ("Salary"), or object
-    const categoryId = await resolveCategory(category, 'income');
+    const categoryId = await resolveCategory(category, 'income', userId);
     if (!categoryId) {
       return res.status(404).json({
         success: false,
@@ -168,6 +173,7 @@ const createIncome = async (req, res) => {
     }
 
     const income = await Income.create({
+      userId,
       title: title || notes || note || description || '',
       amount: numAmount,
       category: categoryId,
@@ -194,7 +200,7 @@ const createIncome = async (req, res) => {
 
 // @desc    Update income entry (PATCH)
 // @route   PATCH /api/incomes/:id
-// @access  Public
+// @access  Public / Protected
 const updateIncome = async (req, res) => {
   try {
     const incomeId = Number(req.params.id);
@@ -207,7 +213,8 @@ const updateIncome = async (req, res) => {
 
     const { title, amount, category, date, paymentMode, notes, note, description } = req.body || {};
 
-    const income = await Income.findById(incomeId);
+    const userFilter = getScopeFilter(req);
+    const income = await Income.findOne({ _id: incomeId, ...userFilter });
 
     if (!income) {
       return res.status(404).json({
@@ -217,7 +224,7 @@ const updateIncome = async (req, res) => {
     }
 
     if (category !== undefined) {
-      const categoryId = await resolveCategory(category, 'income');
+      const categoryId = await resolveCategory(category, 'income', getAuthUserId(req));
       if (!categoryId) {
         return res.status(404).json({
           success: false,
@@ -254,7 +261,7 @@ const updateIncome = async (req, res) => {
 
 // @desc    Delete income entry
 // @route   DELETE /api/incomes/:id
-// @access  Public
+// @access  Public / Protected
 const deleteIncome = async (req, res) => {
   try {
     const incomeId = Number(req.params.id);
@@ -265,7 +272,8 @@ const deleteIncome = async (req, res) => {
       });
     }
 
-    const income = await Income.findById(incomeId);
+    const userFilter = getScopeFilter(req);
+    const income = await Income.findOneAndDelete({ _id: incomeId, ...userFilter });
 
     if (!income) {
       return res.status(404).json({
@@ -273,8 +281,6 @@ const deleteIncome = async (req, res) => {
         message: 'Income entry not found',
       });
     }
-
-    await Income.findByIdAndDelete(incomeId);
 
     res.status(200).json({
       success: true,
@@ -292,11 +298,12 @@ const deleteIncome = async (req, res) => {
 
 // @desc    Get summary / statistics of income
 // @route   GET /api/incomes/stats/summary
-// @access  Public
+// @access  Public / Protected
 const getIncomeStats = async (req, res) => {
   try {
     const { startDate, endDate } = req.query;
-    const match = {};
+    const userFilter = getScopeFilter(req);
+    const match = { ...userFilter };
 
     if (startDate || endDate) {
       match.date = {};

@@ -7,6 +7,12 @@ const savingsSchema = new mongoose.Schema(
     _id: {
       type: Number,
     },
+    userId: {
+      type: Number,
+      ref: 'User',
+      required: [true, 'User ID is required'],
+      index: true,
+    },
     date: {
       type: Date,
       required: [true, 'Date is required'],
@@ -61,6 +67,8 @@ const savingsSchema = new mongoose.Schema(
 );
 
 // Indexes for fast lookup & filtering
+savingsSchema.index({ userId: 1, date: -1 });
+savingsSchema.index({ userId: 1, category: 1 });
 savingsSchema.index({ date: -1 });
 savingsSchema.index({ category: 1 });
 savingsSchema.index({ createdAt: -1 });
