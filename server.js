@@ -26,6 +26,16 @@ dotenv.config();
 connectDB();
 
 const app = express();
+
+// Trust first reverse proxy hop in production (e.g. Render/Nginx) without blindly trusting arbitrary X-Forwarded-For
+const trustProxyHops =
+  process.env.TRUST_PROXY_HOPS !== undefined
+    ? Number(process.env.TRUST_PROXY_HOPS)
+    : process.env.NODE_ENV === 'production'
+    ? 1
+    : 0;
+app.set('trust proxy', trustProxyHops);
+
 const upload = multer({
   limits: {
     fileSize: 50 * 1024 * 1024, // 50MB file size limit
@@ -60,6 +70,7 @@ app.use(
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept'],
+    exposedHeaders: ['Retry-After'],
   })
 );
 app.use(express.json({ limit: '50mb' }));

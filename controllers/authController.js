@@ -9,6 +9,7 @@ const sendEmail = require('../utils/sendEmail');
 const { processProfileImage } = require('../utils/imageUploadHelper');
 const { formatDate } = require('../utils/dateAndCategoryHelper');
 const { blacklistToken, extractToken } = require('../middleware/authMiddleware');
+const { resetLoginEmailLimit } = require('../middleware/authRateLimit.middleware');
 
 const formatYMD = (date) => {
   if (!date) return null;
@@ -398,6 +399,9 @@ const loginUser = async (req, res) => {
       });
     }
 
+    // Reset failed login attempts counter on successful authentication
+    await resetLoginEmailLimit(normalizedEmail);
+
     // Include active subscription details in login response if present
     let extraData = {};
     try {
@@ -464,11 +468,14 @@ const forgotPassword = async (req, res) => {
     const normalizedEmail = email.toLowerCase().trim();
     const user = await User.findOne({ email: normalizedEmail });
 
+    // Generic response to prevent email enumeration and never expose reset tokens
+    const genericForgotResponse = {
+      success: true,
+      message: 'If an account with that email exists, a password reset link has been sent.',
+    };
+
     if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: 'No account found with this email address',
-      });
+      return res.status(200).json(genericForgotResponse);
     }
 
     // Get reset token and save hashed token to database
@@ -539,22 +546,13 @@ const forgotPassword = async (req, res) => {
         html: htmlMessage,
       });
 
-      return res.status(200).json({
-        success: true,
-        message: `Password reset link sent to your email (${user.email}) successfully`,
-        resetToken,
-        resetUrl,
-      });
+      return res.status(200).json(genericForgotResponse);
     } catch (emailError) {
       console.error('[Rojmel SMTP Error]:', emailError.message);
 
       return res.status(500).json({
         success: false,
-        message: `Failed to send email to ${user.email}. ${emailError.message}`,
-        smtpHelp:
-          'Please set your Gmail and 16-character Google App Password in .env (SMTP_EMAIL & SMTP_PASSWORD)',
-        resetToken,
-        resetUrl,
+        message: 'Failed to process password reset request. Please try again later.',
       });
     }
   } catch (error) {
@@ -824,7 +822,6 @@ const getProfile = async (req, res) => {
           Math.ceil((new Date(activeSub.endDate) - new Date()) / (1000 * 60 * 60 * 24))
         );
         subscriptionData = {
-          _id: activeSub._id,
           planId: activeSub.plan ? (activeSub.plan._id || activeSub.plan) : undefined,
           planName: activeSub.planName,
           code: activeSub.plan ? activeSub.plan.code : undefined,

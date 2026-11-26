@@ -13,13 +13,23 @@ const {
   updateProfile,
 } = require('../controllers/authController');
 const { protect } = require('../middleware/authMiddleware');
+const {
+  loginIpLimiter,
+  loginEmailLimiter,
+  registerIpLimiter,
+  registerEmailLimiter,
+  forgotPasswordIpLimiter,
+  forgotPasswordEmailLimiter,
+  resetPasswordLimiter,
+  resetPasswordIpLimiter,
+} = require('../middleware/authRateLimit.middleware');
 
-// Public auth routes
-router.post('/register', registerUser);
-router.post('/login', loginUser);
-router.post('/forgot-password', forgotPassword);
-router.get('/reset-password/:token', verifyResetToken);
-router.post('/reset-password/:token', resetPassword);
+// Public auth routes (Protected by rate limiters)
+router.post('/register', registerIpLimiter, registerEmailLimiter, registerUser);
+router.post('/login', loginIpLimiter, loginEmailLimiter, loginUser);
+router.post('/forgot-password', forgotPasswordIpLimiter, forgotPasswordEmailLimiter, forgotPassword);
+router.get('/reset-password/:token', resetPasswordIpLimiter, resetPasswordLimiter, verifyResetToken);
+router.post('/reset-password/:token', resetPasswordIpLimiter, resetPasswordLimiter, resetPassword);
 
 // Protected routes (Requires Token in HttpOnly Cookie or Bearer Header)
 router.post('/logout', protect, logoutUser);
