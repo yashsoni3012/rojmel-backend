@@ -74,7 +74,7 @@ const subscriptionSchema = new mongoose.Schema(
     },
     paymentStatus: {
       type: String,
-      enum: ['pending', 'paid', 'not_required', 'failed'],
+      enum: ['pending', 'paid', 'completed', 'cancelled', 'not_required', 'failed'],
       default: 'pending',
     },
     status: {

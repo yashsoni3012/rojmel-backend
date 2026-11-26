@@ -3,6 +3,8 @@ const Subscription = require('../models/Subscription');
 const { Coupon } = require('../models/Coupon');
 const User = require('../models/User');
 const { getPaginationParams, formatPagination } = require('../utils/paginationHelper');
+const jwt = require('jsonwebtoken');
+const { extractToken, isTokenBlacklisted } = require('../middleware/authMiddleware');
 
 const formatYMD = (date) => {
   if (!date) return null;
@@ -15,11 +17,23 @@ const formatYMD = (date) => {
 };
 
 /**
- * Resolves current user ID from auth token
+ * Resolves current user ID from auth token (supports both protected and optional-auth routes)
  */
 const resolveUserId = async (req) => {
   if (req.user && (req.user.userId || req.user._id)) {
     return req.user.userId || req.user._id;
+  }
+  const token = extractToken(req);
+  if (token && !isTokenBlacklisted(token)) {
+    try {
+      const decoded = jwt.verify(
+        token,
+        process.env.JWT_SECRET || 'your_super_secret_jwt_key'
+      );
+      return decoded.userId !== undefined ? decoded.userId : decoded.id;
+    } catch (_) {
+      return null;
+    }
   }
   return null;
 };
@@ -117,6 +131,7 @@ const getPlans = async (req, res) => {
     const formattedPlans = plans.map((plan) => {
       const isFree = plan.code === 'free' || plan._id === 1 || plan.price === 0;
       const cleanPrice = Number(plan.price !== undefined ? plan.price : plan.amount) || 0;
+      const planIsActive = isFree ? (Boolean(plan.isActive) && !hasUsedFreeTrial) : Boolean(plan.isActive);
 
       return {
         _id: plan._id,
@@ -129,11 +144,10 @@ const getPlans = async (req, res) => {
         billingCycle: plan.billingCycle,
         badge: plan.badge,
         isPopular: plan.isPopular,
-        canApply: isFree ? !hasUsedFreeTrial : true,
         trialAlreadyUsed: isFree ? hasUsedFreeTrial : undefined,
         description: plan.description,
         features: plan.features,
-        isActive: plan.isActive,
+        isActive: planIsActive,
       };
     });
 
@@ -468,11 +482,11 @@ const getMySubscription = async (req, res) => {
           name: 'Free Trial',
           amount: 0,
           originalAmount: 0,
-          durationDays: 7,
+          durationDays: 365,
         };
 
         const startDate = new Date();
-        const endDate = new Date(startDate.getTime() + 7 * 24 * 60 * 60 * 1000);
+        const endDate = new Date(startDate.getTime() + 365 * 24 * 60 * 60 * 1000);
 
         activeSub = await Subscription.create({
           user: userId,
@@ -498,6 +512,15 @@ const getMySubscription = async (req, res) => {
           .populate('plan', 'name code duration durationDays');
 
         if (latestSub) {
+          // Automatically mark expired subscription and set user paymentStatus to pending
+          if (latestSub.status === 'active' && new Date(latestSub.endDate) < now) {
+            await Subscription.findByIdAndUpdate(latestSub._id, {
+              status: 'expired',
+              paymentStatus: 'pending',
+            });
+          }
+          await User.findByIdAndUpdate(userId, { paymentStatus: 'pending' });
+
           const subObj = latestSub.toJSON();
           const warning = computePlanWarning('expired', 0, subObj.planName);
           const cleanPrice = Number(subObj.price !== undefined ? subObj.price : subObj.amount) || 0;
@@ -513,11 +536,12 @@ const getMySubscription = async (req, res) => {
               price: cleanPrice,
               amount: cleanPrice,
               paymentMethod: subObj.paymentMethod,
-              paymentStatus: subObj.paymentStatus,
+              paymentStatus: 'pending',
               status: 'expired',
+              isActive: false,
+              ...warning,
               startDate: subObj.startDate,
               endDate: subObj.endDate,
-              ...warning,
               user: uSummary,
             },
           });
@@ -543,6 +567,11 @@ const getMySubscription = async (req, res) => {
     const populatedUser = (activeSub.user && typeof activeSub.user === 'object') ? activeSub.user : userSummary;
     const uSummary = buildUserSummary(populatedUser, userId);
 
+    const normalizedPayStatus =
+      activeSub.paymentStatus === 'paid' || activeSub.paymentStatus === 'not_required' || activeSub.paymentStatus === 'completed'
+        ? 'completed'
+        : activeSub.paymentStatus;
+
     res.status(200).json({
       success: true,
       data: {
@@ -552,11 +581,12 @@ const getMySubscription = async (req, res) => {
         price: cleanPrice,
         amount: cleanPrice,
         paymentMethod: subObj.paymentMethod,
-        paymentStatus: subObj.paymentStatus,
+        paymentStatus: normalizedPayStatus,
         status: activeSub.status,
+        isActive: true,
+        ...warning,
         startDate: subObj.startDate,
         endDate: subObj.endDate,
-        ...warning,
         user: uSummary,
       },
     });
@@ -592,6 +622,7 @@ const purchaseSubscription = async (req, res) => {
       plan_id,
       planName,
       paymentMethod = 'cash',
+      paymentStatus: reqPaymentStatus,
       notes,
       autoActivate,
     } = req.body || {};
@@ -623,6 +654,11 @@ const purchaseSubscription = async (req, res) => {
     let status = 'pending';
     let paymentStatus = 'pending';
 
+    // Normalize explicit paymentStatus if provided
+    const rawReqPay = reqPaymentStatus !== undefined ? String(reqPaymentStatus).trim().toLowerCase() : '';
+    const isExplicitCompleted = ['completed', 'complete', 'paid', 'true', 'success'].includes(rawReqPay);
+    const isExplicitCancelled = ['cancelled', 'canceled', 'failed', 'false'].includes(rawReqPay);
+
     // If Free Trial plan (7 days trial - only once can apply)
     if (finalAmount === 0 || plan.code === 'free' || plan._id === 1) {
       const alreadyUsed = await Subscription.findOne({
@@ -642,18 +678,26 @@ const purchaseSubscription = async (req, res) => {
         });
       }
       status = 'active';
-      paymentStatus = 'not_required';
-    } else if (autoActivate === true || autoActivate === 'true') {
+      paymentStatus = 'completed';
+    } else if (isExplicitCancelled) {
+      status = 'cancelled';
+      paymentStatus = 'cancelled';
+    } else if (isExplicitCompleted || autoActivate === true || autoActivate === 'true') {
       status = 'active';
-      paymentStatus = 'paid';
+      paymentStatus = 'completed';
     }
 
-    // If active, expire older active subscriptions
+    // If active, expire older active subscriptions and sync User's current plan + paymentStatus
     if (status === 'active') {
       await Subscription.updateMany(
         { user: userId, status: 'active' },
         { status: 'expired' }
       );
+      await User.findByIdAndUpdate(userId, {
+        planId: plan._id,
+        currentPlan: plan.name,
+        paymentStatus: 'completed',
+      });
     }
 
     const subscription = await Subscription.create({
@@ -687,6 +731,7 @@ const purchaseSubscription = async (req, res) => {
         paymentMethod: method,
         paymentStatus,
         status,
+        isActive: status === 'active',
         startDate: formatYMD(startDate),
         endDate: formatYMD(endDate),
         user: userSummary,
@@ -800,8 +845,17 @@ const activateSubscription = async (req, res) => {
     );
 
     subscription.status = 'active';
-    subscription.paymentStatus = 'paid';
+    subscription.paymentStatus = 'completed';
     await subscription.save();
+
+    const targetUid = subscription.user?._id || subscription.user;
+    if (targetUid) {
+      await User.findByIdAndUpdate(targetUid, {
+        planId: subscription.plan,
+        currentPlan: subscription.planName,
+        paymentStatus: 'completed',
+      });
+    }
 
     const uSummary = buildUserSummary(subscription.user, subscription.user);
 

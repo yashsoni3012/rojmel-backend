@@ -263,17 +263,33 @@ const getAllUsers = async (req, res) => {
     // Attach active subscription to each user
     const usersWithSubscriptions = await Promise.all(
       users.map(async (u) => {
+        const now = new Date();
+        // Auto-expire overdue subscriptions for this user
+        await Subscription.updateMany(
+          { user: u._id, status: 'active', endDate: { $lt: now } },
+          { status: 'expired', paymentStatus: 'pending' }
+        );
+
         const activeSub = await Subscription.findOne({
           user: u._id,
           status: 'active',
+          endDate: { $gte: now },
         })
           .sort({ endDate: -1 })
           .populate('plan', 'code name duration durationDays billingCycle')
           .lean();
 
+        let effectivePaymentStatus = u.paymentStatus || 'completed';
+        if (!activeSub && effectivePaymentStatus !== 'pending') {
+          const hasAnyExpired = await Subscription.exists({ user: u._id });
+          if (hasAnyExpired) {
+            effectivePaymentStatus = 'pending';
+            await User.findByIdAndUpdate(u._id, { paymentStatus: 'pending' });
+          }
+        }
+
         let subData = null;
         if (activeSub) {
-          const now = new Date();
           const remainingDays = Math.max(
             0,
             Math.ceil((new Date(activeSub.endDate) - now) / (1000 * 60 * 60 * 24))
@@ -285,11 +301,12 @@ const getAllUsers = async (req, res) => {
             code: activeSub.plan ? activeSub.plan.code : 'free',
             price: Number(activeSub.price !== undefined ? activeSub.price : activeSub.amount) || 0,
             amount: Number(activeSub.amount) || 0,
-            duration: activeSub.plan ? activeSub.plan.duration : '7 Days',
-            durationDays: activeSub.plan ? activeSub.plan.durationDays : 7,
+            duration: activeSub.plan ? activeSub.plan.duration : '365 Days',
+            durationDays: activeSub.plan ? activeSub.plan.durationDays : 365,
             billingCycle: activeSub.plan ? activeSub.plan.billingCycle : 'trial',
             status: activeSub.status,
-            paymentStatus: activeSub.paymentStatus,
+            isActive: true,
+            paymentStatus: 'completed',
             paymentMethod: activeSub.paymentMethod,
             startDate: formatDate(activeSub.startDate),
             endDate: formatDate(activeSub.endDate),
@@ -312,6 +329,7 @@ const getAllUsers = async (req, res) => {
           role: u.role || 'admin',
           planId: u.planId !== undefined ? u.planId : 1,
           currentPlan: u.currentPlan || 'Free Trial',
+          paymentStatus: effectivePaymentStatus,
           profileImage: u.profileImage || null,
           subscription: subData,
           createdAt: formatDate(u.createdAt),

@@ -71,6 +71,7 @@ const sendTokenResponse = (user, statusCode, res, message, extraData = {}) => {
       role: user.role,
       planId: user.planId !== undefined ? user.planId : (extraData.subscription ? extraData.subscription.planId : 1),
       currentPlan: user.currentPlan || (extraData.subscription ? extraData.subscription.planName : 'Free Trial'),
+      paymentStatus: user.paymentStatus || 'completed',
       profileImage: user.profileImage || null,
       createdAt: formatDate(user.createdAt),
       updatedAt: formatDate(user.updatedAt),
@@ -229,7 +230,40 @@ const registerUser = async (req, res) => {
       targetPlan = (await SubscriptionPlan.findOne({ code: 'free' })) || (await SubscriptionPlan.findById(1));
     }
 
-    // Create user with plan info
+    const now = new Date();
+    const isFreePlan = targetPlan.code === 'free' || targetPlan._id === 1 || (Number(targetPlan.price ?? targetPlan.amount) === 0);
+
+    // Validate paymentStatus (pending, cancelled, completed) BEFORE creating user or activating plan
+    const rawPaymentStatus = paymentStatus ?? req.body?.payment_status;
+    let normalizedPaymentStatus = isFreePlan ? 'completed' : 'pending';
+
+    if (rawPaymentStatus !== undefined && rawPaymentStatus !== null && String(rawPaymentStatus).trim() !== '') {
+      const pStr = String(rawPaymentStatus).trim().toLowerCase();
+      if (['completed', 'complete', 'paid', 'true', 'success'].includes(pStr)) {
+        normalizedPaymentStatus = 'completed';
+      } else if (['cancelled', 'canceled', 'failed', 'false'].includes(pStr)) {
+        normalizedPaymentStatus = 'cancelled';
+      } else if (pStr === 'pending') {
+        normalizedPaymentStatus = 'pending';
+      } else {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid paymentStatus. Allowed values are: pending, cancelled, completed',
+        });
+      }
+    } else if (autoActivate === false || autoActivate === 'false') {
+      normalizedPaymentStatus = 'pending';
+    }
+
+    if (normalizedPaymentStatus !== 'completed') {
+      return res.status(400).json({
+        success: false,
+        message: 'Payment must be completed to register user and activate subscription plan.',
+        paymentStatus: normalizedPaymentStatus,
+      });
+    }
+
+    // Create user with plan & paymentStatus info (only when paymentStatus === 'completed')
     const user = await User.create({
       ownerName: effectiveOwnerName,
       name: effectiveOwnerName,
@@ -243,11 +277,10 @@ const registerUser = async (req, res) => {
       role: 'admin',
       planId: targetPlan._id,
       currentPlan: targetPlan.name,
+      paymentStatus: 'completed',
     });
 
-    const now = new Date();
-    const isFreePlan = targetPlan.code === 'free' || targetPlan._id === 1 || (Number(targetPlan.price ?? targetPlan.amount) === 0);
-    const durationDays = targetPlan.durationDays || (isFreePlan ? 7 : 30);
+    const durationDays = targetPlan.durationDays || (isFreePlan ? 365 : 30);
     const startDate = now;
     const endDate = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000);
 
@@ -277,23 +310,9 @@ const registerUser = async (req, res) => {
       }
     }
 
-    let status = 'active';
-    let pStatus = isFreePlan ? 'not_required' : 'paid';
-    let pMethod = isFreePlan ? 'free' : (paymentMethod ? String(paymentMethod).toLowerCase().trim() : 'online');
-
-    if (!isFreePlan) {
-      if (paymentStatus) {
-        pStatus = String(paymentStatus).toLowerCase().trim();
-        status = pStatus === 'paid' ? 'active' : (autoActivate === false || autoActivate === 'false' ? 'pending' : 'active');
-      } else if (autoActivate === false || autoActivate === 'false') {
-        status = 'pending';
-        pStatus = 'pending';
-      } else {
-        // Automatically activate purchased plan on registration
-        status = 'active';
-        pStatus = 'paid';
-      }
-    }
+    const status = 'active';
+    const pStatus = 'completed';
+    const pMethod = isFreePlan ? 'free' : (paymentMethod ? String(paymentMethod).toLowerCase().trim() : 'online');
 
     // Expire older active subscriptions if any
     if (status === 'active') {
@@ -808,18 +827,29 @@ const getProfile = async (req, res) => {
 
     let subscriptionData = null;
     try {
+      const now = new Date();
+      // Auto-expire overdue active subscriptions
+      await Subscription.updateMany(
+        { user: user._id, status: 'active', endDate: { $lt: now } },
+        { status: 'expired', paymentStatus: 'pending' }
+      );
+
       const activeSub = await Subscription.findOne({
         user: user._id,
         status: 'active',
-        endDate: { $gte: new Date() },
+        endDate: { $gte: now },
       })
         .sort({ endDate: -1 })
         .populate('plan', 'code name duration durationDays billingCycle');
 
       if (activeSub) {
+        if (user.paymentStatus !== 'completed') {
+          user.paymentStatus = 'completed';
+          await user.save();
+        }
         const remainingDays = Math.max(
           0,
-          Math.ceil((new Date(activeSub.endDate) - new Date()) / (1000 * 60 * 60 * 24))
+          Math.ceil((new Date(activeSub.endDate) - now) / (1000 * 60 * 60 * 24))
         );
         subscriptionData = {
           planId: activeSub.plan ? (activeSub.plan._id || activeSub.plan) : undefined,
@@ -831,12 +861,40 @@ const getProfile = async (req, res) => {
           durationDays: activeSub.plan ? activeSub.plan.durationDays : undefined,
           billingCycle: activeSub.plan ? activeSub.plan.billingCycle : undefined,
           status: activeSub.status,
-          paymentStatus: activeSub.paymentStatus,
+          isActive: true,
+          paymentStatus: 'completed',
           paymentMethod: activeSub.paymentMethod,
           startDate: formatYMD(activeSub.startDate),
           endDate: formatYMD(activeSub.endDate),
           remainingDays,
         };
+      } else {
+        const latestSub = await Subscription.findOne({ user: user._id })
+          .sort({ _id: -1 })
+          .populate('plan', 'code name duration durationDays billingCycle');
+        if (latestSub) {
+          if (user.paymentStatus !== 'pending') {
+            user.paymentStatus = 'pending';
+            await user.save();
+          }
+          subscriptionData = {
+            planId: latestSub.plan ? (latestSub.plan._id || latestSub.plan) : undefined,
+            planName: latestSub.planName,
+            code: latestSub.plan ? latestSub.plan.code : undefined,
+            price: Number(latestSub.price !== undefined ? latestSub.price : latestSub.amount) || 0,
+            amount: Number(latestSub.amount) || 0,
+            duration: latestSub.plan ? latestSub.plan.duration : undefined,
+            durationDays: latestSub.plan ? latestSub.plan.durationDays : undefined,
+            billingCycle: latestSub.plan ? latestSub.plan.billingCycle : undefined,
+            status: 'expired',
+            isActive: false,
+            paymentStatus: 'pending',
+            paymentMethod: latestSub.paymentMethod,
+            startDate: formatYMD(latestSub.startDate),
+            endDate: formatYMD(latestSub.endDate),
+            remainingDays: 0,
+          };
+        }
       }
     } catch (_) {}
 
@@ -858,6 +916,9 @@ const getProfile = async (req, res) => {
         address: user.address || '',
         profileImage: user.profileImage || null,
         role: user.role,
+        planId: user.planId !== undefined ? user.planId : 1,
+        currentPlan: user.currentPlan || 'Free Trial',
+        paymentStatus: user.paymentStatus || 'completed',
         subscription: subscriptionData,
         createdAt: formatDate(user.createdAt),
         updatedAt: formatDate(user.updatedAt),

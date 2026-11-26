@@ -81,6 +81,11 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: 'Free Trial',
     },
+    paymentStatus: {
+      type: String,
+      enum: ['pending', 'cancelled', 'completed'],
+      default: 'completed',
+    },
     resetPasswordToken: String,
     resetPasswordExpire: Date,
   },
@@ -95,6 +100,7 @@ const userSchema = new mongoose.Schema(
         }
         if (ret.planId === undefined) ret.planId = 1;
         if (!ret.currentPlan) ret.currentPlan = 'Free Trial';
+        if (!ret.paymentStatus) ret.paymentStatus = 'completed';
         if (ret.createdAt) ret.createdAt = formatDate(ret.createdAt);
         if (ret.updatedAt) ret.updatedAt = formatDate(ret.updatedAt);
         return ret;
@@ -108,6 +114,7 @@ const userSchema = new mongoose.Schema(
         }
         if (ret.planId === undefined) ret.planId = 1;
         if (!ret.currentPlan) ret.currentPlan = 'Free Trial';
+        if (!ret.paymentStatus) ret.paymentStatus = 'completed';
         if (ret.createdAt) ret.createdAt = formatDate(ret.createdAt);
         if (ret.updatedAt) ret.updatedAt = formatDate(ret.updatedAt);
         return ret;
