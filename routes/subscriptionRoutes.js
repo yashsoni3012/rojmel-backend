@@ -10,6 +10,7 @@ const {
   purchaseSubscription,
   getSubscriptionHistory,
   activateSubscription,
+  getAllSubscriptions,
 } = require('../controllers/subscriptionController');
 const { protect, requireSuperAdmin } = require('../middleware/authMiddleware');
 
@@ -30,7 +31,10 @@ router.post('/purchase', protect, purchaseSubscription);
 router.get('/history', protect, getSubscriptionHistory);
 
 // Admin / Activation route (Super Admin only)
+router.get('/all', requireSuperAdmin, getAllSubscriptions);
 router.patch('/activate/:id', requireSuperAdmin, activateSubscription);
+router.put('/activate/:id', requireSuperAdmin, activateSubscription);
 router.patch('/approve/:id', requireSuperAdmin, activateSubscription);
+router.put('/approve/:id', requireSuperAdmin, activateSubscription);
 
 module.exports = router;

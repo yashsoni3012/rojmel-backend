@@ -83,6 +83,12 @@ const subscriptionSchema = new mongoose.Schema(
       default: 'pending',
       index: true,
     },
+    approveStatus: {
+      type: String,
+      enum: ['pending', 'approve', 'cancel'],
+      default: 'pending',
+      index: true,
+    },
     startDate: {
       type: Date,
       default: Date.now,

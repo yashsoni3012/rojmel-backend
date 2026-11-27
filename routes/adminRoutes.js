@@ -1,38 +1,76 @@
 const express = require('express');
 const router = express.Router();
 const {
+  adminLogin,
+  adminLogout,
+  adminForgotPassword,
+  adminVerifyResetToken,
+  adminResetPassword,
   getAdminProfile,
   updateAdminProfile,
   getAllUsers,
   getUserById,
+  updateUserById,
+  approveUserById,
+  deleteUserById,
 } = require('../controllers/adminController');
 const { changePassword } = require('../controllers/authController');
-const { protect, requireSuperAdmin } = require('../middleware/authMiddleware');
+const { requireSuperAdmin } = require('../middleware/authMiddleware');
+const {
+  loginIpLimiter,
+  loginEmailLimiter,
+  forgotPasswordIpLimiter,
+  forgotPasswordEmailLimiter,
+  resetPasswordLimiter,
+  resetPasswordIpLimiter,
+} = require('../middleware/authRateLimit.middleware');
 
-// Super Admin Only: Get all users / vendors (High Security)
-router.route('/users')
+// Public Super Admin Auth routes (Rate Limited)
+router.post('/login', loginIpLimiter, loginEmailLimiter, adminLogin);
+router.post('/forgot-password', forgotPasswordIpLimiter, forgotPasswordEmailLimiter, adminForgotPassword);
+router.get('/reset-password/:token', resetPasswordIpLimiter, resetPasswordLimiter, adminVerifyResetToken);
+router.post('/reset-password/:token', resetPasswordIpLimiter, resetPasswordLimiter, adminResetPassword);
+
+// Super Admin Logout
+router.post('/logout', requireSuperAdmin, adminLogout);
+
+// Super Admin Only: Get, Edit, Approve/Reject, Delete users / vendors (High Security)
+router.route('/all-users')
   .get(requireSuperAdmin, getAllUsers);
 
-router.route('/users/:id')
-  .get(requireSuperAdmin, getUserById);
+router.route('/all-users/:id')
+  .get(requireSuperAdmin, getUserById)
+  .patch(requireSuperAdmin, updateUserById)
+  .put(requireSuperAdmin, updateUserById)
+  .delete(requireSuperAdmin, deleteUserById);
+
+router.route('/all-users/:id/approve')
+  .patch(requireSuperAdmin, approveUserById)
+  .put(requireSuperAdmin, approveUserById);
 
 // Aliases for /vendors
 router.route('/vendors')
   .get(requireSuperAdmin, getAllUsers);
 
 router.route('/vendors/:id')
-  .get(requireSuperAdmin, getUserById);
+  .get(requireSuperAdmin, getUserById)
+  .patch(requireSuperAdmin, updateUserById)
+  .put(requireSuperAdmin, updateUserById)
+  .delete(requireSuperAdmin, deleteUserById);
 
-// /api/admin/profile (Protected - Requires Token in Cookie or Header)
+router.route('/vendors/:id/approve')
+  .patch(requireSuperAdmin, approveUserById)
+  .put(requireSuperAdmin, approveUserById);
+
+// /api/admin/profile (Protected - Requires Super Admin Token)
 router.route('/profile')
-  .get(protect, getAdminProfile)
-  .patch(protect, updateAdminProfile)
-  .put(protect, updateAdminProfile);
+  .get(requireSuperAdmin, getAdminProfile)
+  .patch(requireSuperAdmin, updateAdminProfile)
+  .put(requireSuperAdmin, updateAdminProfile);
 
 // /api/admin/change-password
 router.route('/change-password')
-  .patch(protect, changePassword)
-  .post(protect, changePassword);
+  .patch(requireSuperAdmin, changePassword)
+  .post(requireSuperAdmin, changePassword);
 
 module.exports = router;
-

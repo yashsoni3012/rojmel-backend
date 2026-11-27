@@ -498,8 +498,9 @@ const getMySubscription = async (req, res) => {
           amount: 0,
           couponCode: '',
           paymentMethod: 'free',
-          paymentStatus: 'not_required',
+          paymentStatus: 'completed',
           status: 'active',
+          approveStatus: 'approve',
           startDate,
           endDate,
           notes: 'Automatic 7-day Free access for new user (single-use trial)',
@@ -512,17 +513,24 @@ const getMySubscription = async (req, res) => {
           .populate('plan', 'name code duration durationDays');
 
         if (latestSub) {
-          // Automatically mark expired subscription and set user paymentStatus to pending
-          if (latestSub.status === 'active' && new Date(latestSub.endDate) < now) {
+          const isPendingApproval = latestSub.status === 'pending' || latestSub.approveStatus === 'pending';
+          if (!isPendingApproval && latestSub.status === 'active' && new Date(latestSub.endDate) < now) {
             await Subscription.findByIdAndUpdate(latestSub._id, {
               status: 'expired',
               paymentStatus: 'pending',
             });
           }
-          await User.findByIdAndUpdate(userId, { paymentStatus: 'pending' });
+          if (!isPendingApproval) {
+            await User.findByIdAndUpdate(userId, { paymentStatus: 'pending' });
+          }
 
           const subObj = latestSub.toJSON();
-          const warning = computePlanWarning('expired', 0, subObj.planName);
+          const effectiveStatus = isPendingApproval
+            ? 'pending'
+            : latestSub.approveStatus === 'cancel' || latestSub.status === 'cancelled'
+            ? 'cancelled'
+            : 'expired';
+          const warning = computePlanWarning(effectiveStatus, 0, subObj.planName);
           const cleanPrice = Number(subObj.price !== undefined ? subObj.price : subObj.amount) || 0;
           const populatedUser = (latestSub.user && typeof latestSub.user === 'object') ? latestSub.user : userSummary;
           const uSummary = buildUserSummary(populatedUser, userId);
@@ -536,8 +544,9 @@ const getMySubscription = async (req, res) => {
               price: cleanPrice,
               amount: cleanPrice,
               paymentMethod: subObj.paymentMethod,
-              paymentStatus: 'pending',
-              status: 'expired',
+              paymentStatus: isPendingApproval ? subObj.paymentStatus : (effectiveStatus === 'cancelled' ? 'cancelled' : 'pending'),
+              status: effectiveStatus,
+              approveStatus: latestSub.approveStatus || (isPendingApproval ? 'pending' : 'approve'),
               isActive: false,
               ...warning,
               startDate: subObj.startDate,
@@ -583,6 +592,7 @@ const getMySubscription = async (req, res) => {
         paymentMethod: subObj.paymentMethod,
         paymentStatus: normalizedPayStatus,
         status: activeSub.status,
+        approveStatus: activeSub.approveStatus || 'approve',
         isActive: true,
         ...warning,
         startDate: subObj.startDate,
@@ -651,53 +661,16 @@ const purchaseSubscription = async (req, res) => {
 
     const finalAmount = Number(plan.price !== undefined ? plan.price : plan.amount) || 0;
 
-    let status = 'pending';
+    // All subscription purchases start with approveStatus: 'pending' until Super Admin approves
+    const approveStatus = 'pending';
+    const status = 'pending';
     let paymentStatus = 'pending';
 
-    // Normalize explicit paymentStatus if provided
     const rawReqPay = reqPaymentStatus !== undefined ? String(reqPaymentStatus).trim().toLowerCase() : '';
-    const isExplicitCompleted = ['completed', 'complete', 'paid', 'true', 'success'].includes(rawReqPay);
-    const isExplicitCancelled = ['cancelled', 'canceled', 'failed', 'false'].includes(rawReqPay);
-
-    // If Free Trial plan (7 days trial - only once can apply)
-    if (finalAmount === 0 || plan.code === 'free' || plan._id === 1) {
-      const alreadyUsed = await Subscription.findOne({
-        user: userId,
-        $or: [
-          { plan: 1 },
-          { amount: 0 },
-          { paymentMethod: 'free' },
-          { planName: /free/i },
-          { planName: /trial/i },
-        ],
-      });
-      if (alreadyUsed) {
-        return res.status(400).json({
-          success: false,
-          message: 'You have already used your 7-Day Free Trial. It can be applied only once. Please choose a paid plan: Monthly (₹69), 3 Months (₹199), or 6 Months (₹379).',
-        });
-      }
-      status = 'active';
+    if (['completed', 'complete', 'paid', 'true', 'success'].includes(rawReqPay)) {
       paymentStatus = 'completed';
-    } else if (isExplicitCancelled) {
-      status = 'cancelled';
-      paymentStatus = 'cancelled';
-    } else if (isExplicitCompleted || autoActivate === true || autoActivate === 'true') {
-      status = 'active';
+    } else if (finalAmount === 0 || plan.code === 'free' || plan._id === 1) {
       paymentStatus = 'completed';
-    }
-
-    // If active, expire older active subscriptions and sync User's current plan + paymentStatus
-    if (status === 'active') {
-      await Subscription.updateMany(
-        { user: userId, status: 'active' },
-        { status: 'expired' }
-      );
-      await User.findByIdAndUpdate(userId, {
-        planId: plan._id,
-        currentPlan: plan.name,
-        paymentStatus: 'completed',
-      });
     }
 
     const subscription = await Subscription.create({
@@ -714,14 +687,15 @@ const purchaseSubscription = async (req, res) => {
       paymentMethod: method,
       paymentStatus,
       status,
+      approveStatus,
       startDate,
       endDate,
-      notes: typeof notes === 'string' ? notes.trim() : `Subscription for ${plan.name} plan via ${method}`,
+      notes: typeof notes === 'string' ? notes.trim() : `Subscription request for ${plan.name} plan via ${method}`,
     });
 
     res.status(201).json({
       success: true,
-      message: 'Subscription request submitted successfully',
+      message: 'Subscription request submitted successfully and is pending Super Admin approval',
       data: {
         _id: subscription._id,
         planId: plan._id,
@@ -731,7 +705,8 @@ const purchaseSubscription = async (req, res) => {
         paymentMethod: method,
         paymentStatus,
         status,
-        isActive: status === 'active',
+        approveStatus,
+        isActive: false,
         startDate: formatYMD(startDate),
         endDate: formatYMD(endDate),
         user: userSummary,
@@ -794,6 +769,7 @@ const getSubscriptionHistory = async (req, res) => {
         paymentMethod: item.paymentMethod,
         paymentStatus: item.paymentStatus,
         status: st,
+        approveStatus: item.approveStatus || (st === 'cancelled' ? 'cancel' : st === 'pending' ? 'pending' : 'approve'),
         startDate: formatYMD(item.startDate),
         endDate: formatYMD(item.endDate),
         user: uSummary,
@@ -816,9 +792,9 @@ const getSubscriptionHistory = async (req, res) => {
   }
 };
 
-// @desc    Admin: Approve / Activate pending subscription
-// @route   PATCH /api/subscription/activate/:id
-// @access  Protected / Admin
+// @desc    Super Admin: Approve, Cancel, or Set Pending for a subscription request
+// @route   PATCH /api/subscription/approve/:id (and /api/subscription/activate/:id)
+// @access  Private / Super Admin
 const activateSubscription = async (req, res) => {
   try {
     const subId = Number(req.params.id);
@@ -838,39 +814,91 @@ const activateSubscription = async (req, res) => {
       });
     }
 
-    // Expire older active subscriptions for this user
-    await Subscription.updateMany(
-      { user: subscription.user, status: 'active', _id: { $ne: subscription._id } },
-      { status: 'expired' }
-    );
+    const rawApprove = req.body?.approveStatus !== undefined
+      ? String(req.body.approveStatus).trim().toLowerCase()
+      : 'approve';
 
-    subscription.status = 'active';
-    subscription.paymentStatus = 'completed';
-    await subscription.save();
-
-    const targetUid = subscription.user?._id || subscription.user;
-    if (targetUid) {
-      await User.findByIdAndUpdate(targetUid, {
-        planId: subscription.plan,
-        currentPlan: subscription.planName,
-        paymentStatus: 'completed',
+    let targetApproveStatus = 'approve';
+    if (['approve', 'approved', 'active'].includes(rawApprove)) {
+      targetApproveStatus = 'approve';
+    } else if (['cancel', 'cancelled', 'canceled', 'reject', 'rejected'].includes(rawApprove)) {
+      targetApproveStatus = 'cancel';
+    } else if (rawApprove === 'pending') {
+      targetApproveStatus = 'pending';
+    } else {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid approveStatus. Allowed values: pending, approve, cancel',
       });
     }
 
-    const uSummary = buildUserSummary(subscription.user, subscription.user);
+    const targetUid = subscription.user?._id || subscription.user;
+    const planDoc = await SubscriptionPlan.findById(subscription.plan);
+    const durationDays = planDoc?.durationDays || (subscription.plan === 1 ? 365 : 30);
+
+    if (targetApproveStatus === 'approve') {
+      // Expire older active subscriptions for this user
+      await Subscription.updateMany(
+        { user: targetUid, status: 'active', _id: { $ne: subscription._id } },
+        { status: 'expired' }
+      );
+
+      // Start plan validity from approval time
+      const startDate = new Date();
+      const endDate = new Date(startDate.getTime() + durationDays * 24 * 60 * 60 * 1000);
+
+      subscription.approveStatus = 'approve';
+      subscription.status = 'active';
+      subscription.paymentStatus = 'completed';
+      subscription.startDate = startDate;
+      subscription.endDate = endDate;
+      await subscription.save();
+
+      if (targetUid) {
+        await User.findByIdAndUpdate(targetUid, {
+          planId: subscription.plan,
+          currentPlan: subscription.planName,
+          paymentStatus: 'completed',
+        });
+      }
+    } else if (targetApproveStatus === 'cancel') {
+      subscription.approveStatus = 'cancel';
+      subscription.status = 'cancelled';
+      subscription.paymentStatus = 'cancelled';
+      await subscription.save();
+    } else {
+      subscription.approveStatus = 'pending';
+      subscription.status = 'pending';
+      await subscription.save();
+    }
+
+    const uSummary = buildUserSummary(subscription.user, targetUid);
+    const now = new Date();
+    const remainingDays =
+      subscription.status === 'active'
+        ? Math.max(0, Math.ceil((new Date(subscription.endDate) - now) / (1000 * 60 * 60 * 24)))
+        : 0;
 
     res.status(200).json({
       success: true,
-      message: `Subscription for ${subscription.planName} has been activated successfully`,
+      message:
+        targetApproveStatus === 'approve'
+          ? `Subscription for ${subscription.planName} approved and activated for ${durationDays} days`
+          : targetApproveStatus === 'cancel'
+          ? `Subscription for ${subscription.planName} has been cancelled`
+          : `Subscription for ${subscription.planName} set to pending`,
       data: {
         _id: subscription._id,
         planId: subscription.plan,
         planName: subscription.planName,
-        price: subscription.price || subscription.amount,
+        price: subscription.price !== undefined ? subscription.price : subscription.amount,
         amount: subscription.amount,
         paymentMethod: subscription.paymentMethod,
         paymentStatus: subscription.paymentStatus,
         status: subscription.status,
+        approveStatus: subscription.approveStatus,
+        isActive: subscription.status === 'active',
+        remainingDays,
         startDate: formatYMD(subscription.startDate),
         endDate: formatYMD(subscription.endDate),
         user: uSummary,
@@ -879,7 +907,65 @@ const activateSubscription = async (req, res) => {
   } catch (error) {
     res.status(500).json({
       success: false,
-      message: 'Failed to activate subscription',
+      message: 'Failed to update subscription approval status',
+      error: error.message,
+    });
+  }
+};
+
+// @desc    Super Admin: Get all subscriptions across all vendors
+// @route   GET /api/subscription/all
+// @access  Private / Super Admin
+const getAllSubscriptions = async (req, res) => {
+  try {
+    const { approveStatus, status, userId } = req.query;
+    const filter = {};
+    if (approveStatus) filter.approveStatus = String(approveStatus).trim().toLowerCase();
+    if (status) filter.status = String(status).trim().toLowerCase();
+    if (userId && !isNaN(Number(userId))) filter.user = Number(userId);
+
+    const { page: currentPage, limit: itemPerPage, skip } = getPaginationParams(req.query, 20);
+    const now = new Date();
+
+    const [subs, totalItems] = await Promise.all([
+      Subscription.find(filter)
+        .populate('user', '_id ownerName name email mobile shopName')
+        .populate('plan', 'name code duration durationDays')
+        .sort({ _id: -1 })
+        .skip(skip)
+        .limit(itemPerPage),
+      Subscription.countDocuments(filter),
+    ]);
+
+    const formatted = subs.map((item) => {
+      let st = item.status;
+      if (st === 'active' && new Date(item.endDate) < now) st = 'expired';
+      return {
+        _id: item._id,
+        planId: item.plan?._id || item.plan,
+        planName: item.planName,
+        price: Number(item.price !== undefined ? item.price : item.amount) || 0,
+        amount: item.amount,
+        paymentMethod: item.paymentMethod,
+        paymentStatus: item.paymentStatus,
+        status: st,
+        approveStatus: item.approveStatus || 'pending',
+        isActive: st === 'active',
+        startDate: formatYMD(item.startDate),
+        endDate: formatYMD(item.endDate),
+        user: item.user,
+      };
+    });
+
+    res.status(200).json({
+      success: true,
+      ...formatPagination(totalItems, currentPage, itemPerPage),
+      data: formatted,
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch subscriptions',
       error: error.message,
     });
   }
@@ -896,4 +982,5 @@ module.exports = {
   purchaseSubscription,
   getSubscriptionHistory,
   activateSubscription,
+  getAllSubscriptions,
 };

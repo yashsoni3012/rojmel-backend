@@ -1,10 +1,34 @@
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const Subscription = require('../models/Subscription');
 const { SubscriptionPlan } = require('../models/SubscriptionPlan');
 const { processProfileImage } = require('../utils/imageUploadHelper');
 const { formatDate } = require('../utils/dateAndCategoryHelper');
-const { extractToken, isTokenBlacklisted } = require('../middleware/authMiddleware');
+const { extractToken, isTokenBlacklisted, blacklistToken } = require('../middleware/authMiddleware');
+const generateToken = require('../utils/generateToken');
+const sendEmail = require('../utils/sendEmail');
+const { resetLoginEmailLimit } = require('../middleware/authRateLimit.middleware');
+
+const getAdminCookieOptions = (isClearing = false) => {
+  const isProduction = process.env.NODE_ENV === 'production';
+  const options = {
+    httpOnly: true,
+    secure: isProduction,
+    sameSite: isProduction ? 'none' : 'lax',
+    path: '/',
+  };
+  if (process.env.COOKIE_DOMAIN) {
+    options.domain = process.env.COOKIE_DOMAIN;
+  }
+  if (isClearing) {
+    options.expires = new Date(0);
+    options.maxAge = 0;
+  } else {
+    options.maxAge = 30 * 24 * 60 * 60 * 1000;
+  }
+  return options;
+};
 
 // Format admin profile data according to required structure
 const formatAdminProfile = (admin) => ({
@@ -204,7 +228,7 @@ const updateAdminProfile = async (req, res) => {
 };
 
 // @desc    Get all users / vendors (Super Admin only - High Security)
-// @route   GET /api/admin/users (or /api/admin/vendors)
+// @route   GET /api/admin/all-users (or /api/admin/vendors)
 // @access  Private / Super Admin
 const getAllUsers = async (req, res) => {
   try {
@@ -214,6 +238,7 @@ const getAllUsers = async (req, res) => {
       item_per_page,
       search,
       role,
+      approveStatus,
       planId,
       sortBy = '_id',
       order = 'desc',
@@ -228,6 +253,10 @@ const getAllUsers = async (req, res) => {
 
     if (role) {
       query.role = String(role).trim();
+    }
+
+    if (approveStatus && approveStatus !== 'all') {
+      query.approveStatus = String(approveStatus).trim().toLowerCase();
     }
 
     if (planId !== undefined && planId !== '') {
@@ -260,83 +289,16 @@ const getAllUsers = async (req, res) => {
       .limit(limitNum)
       .lean();
 
-    // Attach active subscription to each user
-    const usersWithSubscriptions = await Promise.all(
-      users.map(async (u) => {
-        const now = new Date();
-        // Auto-expire overdue subscriptions for this user
-        await Subscription.updateMany(
-          { user: u._id, status: 'active', endDate: { $lt: now } },
-          { status: 'expired', paymentStatus: 'pending' }
-        );
-
-        const activeSub = await Subscription.findOne({
-          user: u._id,
-          status: 'active',
-          endDate: { $gte: now },
-        })
-          .sort({ endDate: -1 })
-          .populate('plan', 'code name duration durationDays billingCycle')
-          .lean();
-
-        let effectivePaymentStatus = u.paymentStatus || 'completed';
-        if (!activeSub && effectivePaymentStatus !== 'pending') {
-          const hasAnyExpired = await Subscription.exists({ user: u._id });
-          if (hasAnyExpired) {
-            effectivePaymentStatus = 'pending';
-            await User.findByIdAndUpdate(u._id, { paymentStatus: 'pending' });
-          }
-        }
-
-        let subData = null;
-        if (activeSub) {
-          const remainingDays = Math.max(
-            0,
-            Math.ceil((new Date(activeSub.endDate) - now) / (1000 * 60 * 60 * 24))
-          );
-          subData = {
-            _id: activeSub._id,
-            planId: activeSub.plan ? (activeSub.plan._id || activeSub.plan) : (u.planId || 1),
-            planName: activeSub.planName || u.currentPlan || 'Free Trial',
-            code: activeSub.plan ? activeSub.plan.code : 'free',
-            price: Number(activeSub.price !== undefined ? activeSub.price : activeSub.amount) || 0,
-            amount: Number(activeSub.amount) || 0,
-            duration: activeSub.plan ? activeSub.plan.duration : '365 Days',
-            durationDays: activeSub.plan ? activeSub.plan.durationDays : 365,
-            billingCycle: activeSub.plan ? activeSub.plan.billingCycle : 'trial',
-            status: activeSub.status,
-            isActive: true,
-            paymentStatus: 'completed',
-            paymentMethod: activeSub.paymentMethod,
-            startDate: formatDate(activeSub.startDate),
-            endDate: formatDate(activeSub.endDate),
-            remainingDays,
-          };
-        }
-
-        return {
-          _id: u._id,
-          userId: u._id,
-          ownerName: u.ownerName || u.name || '',
-          name: u.name || u.ownerName || '',
-          username: u.username || u.name || u.ownerName || '',
-          email: u.email,
-          mobile: u.mobile,
-          shopName: u.shopName || '',
-          businessType: u.businessType || '',
-          city: u.city || '',
-          address: u.address || '',
-          role: u.role || 'admin',
-          planId: u.planId !== undefined ? u.planId : 1,
-          currentPlan: u.currentPlan || 'Free Trial',
-          paymentStatus: effectivePaymentStatus,
-          profileImage: u.profileImage || null,
-          subscription: subData,
-          createdAt: formatDate(u.createdAt),
-          updatedAt: formatDate(u.updatedAt),
-        };
-      })
-    );
+    // Return clean summary list format
+    const formattedUsers = users.map((u) => ({
+      _id: u._id,
+      ownerName: u.ownerName || u.name || '',
+      shopName: u.shopName || '',
+      email: u.email,
+      mobile: u.mobile,
+      approveStatus: u.approveStatus || 'pending',
+      createdAt: formatDate(u.createdAt),
+    }));
 
     const total_page = Math.ceil(total_items / limitNum) || 1;
 
@@ -350,7 +312,7 @@ const getAllUsers = async (req, res) => {
         item_per_page: limitNum,
         has_more: pageNum < total_page,
       },
-      data: usersWithSubscriptions,
+      data: formattedUsers,
     });
   } catch (error) {
     res.status(500).json({
@@ -362,7 +324,7 @@ const getAllUsers = async (req, res) => {
 };
 
 // @desc    Get single user / vendor by ID (Super Admin only - High Security)
-// @route   GET /api/admin/users/:id (or /api/admin/vendors/:id)
+// @route   GET /api/admin/all-users/:id (or /api/admin/vendors/:id)
 // @access  Private / Super Admin
 const getUserById = async (req, res) => {
   try {
@@ -427,10 +389,8 @@ const getUserById = async (req, res) => {
         city: user.city || '',
         address: user.address || '',
         role: user.role || 'admin',
-        planId: user.planId !== undefined ? user.planId : 1,
-        currentPlan: user.currentPlan || 'Free Trial',
+        approveStatus: user.approveStatus || 'pending',
         profileImage: user.profileImage || null,
-        subscription: subData,
         createdAt: formatDate(user.createdAt),
         updatedAt: formatDate(user.updatedAt),
       },
@@ -444,9 +404,482 @@ const getUserById = async (req, res) => {
   }
 };
 
+// @desc    Super Admin Login
+// @route   POST /api/admin/login
+// @access  Public
+const adminLogin = async (req, res) => {
+  try {
+    const { email, password } = req.body || {};
+
+    if (!email || !String(email).trim()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Admin email is required',
+      });
+    }
+
+    if (!password) {
+      return res.status(400).json({
+        success: false,
+        message: 'Password is required',
+      });
+    }
+
+    const normalizedEmail = String(email).toLowerCase().trim();
+    const user = await User.findOne({ email: normalizedEmail }).select('+password');
+
+    if (!user || String(user.role || '').toLowerCase().trim() !== 'super_admin') {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid Super Admin credentials',
+      });
+    }
+
+    const isMatch = await user.matchPassword(password);
+    if (!isMatch) {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid Super Admin credentials',
+      });
+    }
+
+    await resetLoginEmailLimit(normalizedEmail);
+
+    const token = generateToken(user._id, 'super_admin');
+    res.clearCookie('token', getAdminCookieOptions(true));
+    res.cookie('token', token, getAdminCookieOptions(false));
+
+    return res.status(200).json({
+      success: true,
+      message: 'Super Admin logged in successfully',
+      data: formatAdminProfile(user),
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to login as Super Admin',
+      error: error.message,
+    });
+  }
+};
+
+// @desc    Super Admin Logout
+// @route   POST /api/admin/logout
+// @access  Private / Super Admin
+const adminLogout = (req, res) => {
+  const token = req.token || extractToken(req);
+  if (token) {
+    blacklistToken(token);
+  }
+  const clearOptions = getAdminCookieOptions(true);
+  res.clearCookie('token', clearOptions);
+  res.cookie('token', '', clearOptions);
+
+  return res.status(200).json({
+    success: true,
+    message: 'Super Admin logged out successfully',
+  });
+};
+
+// @desc    Super Admin Forgot Password (sends reset link via Nodemailer SMTP)
+// @route   POST /api/admin/forgot-password
+// @access  Public
+const adminForgotPassword = async (req, res) => {
+  try {
+    const { email } = req.body || {};
+
+    if (!email || !String(email).trim()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide your Super Admin email address',
+      });
+    }
+
+    const normalizedEmail = String(email).toLowerCase().trim();
+    const user = await User.findOne({ email: normalizedEmail, role: 'super_admin' });
+
+    const genericResponse = {
+      success: true,
+      message: 'If a Super Admin account with that email exists, a password reset link has been sent.',
+    };
+
+    if (!user) {
+      return res.status(200).json(genericResponse);
+    }
+
+    const resetToken = user.getResetPasswordToken();
+    await user.save({ validateBeforeSave: false });
+
+    const clientBaseUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
+    const resetUrl = `${clientBaseUrl}/admin/reset-password/${resetToken}?email=${encodeURIComponent(user.email)}`;
+    const displayName = user.name || user.ownerName || 'Super Admin';
+
+    const htmlMessage = `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Rojmel Super Admin - Password Reset</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f3f4f6; margin: 0; padding: 24px; color: #1f2937; }
+    .card { max-width: 540px; margin: 0 auto; background: #ffffff; border-radius: 12px; padding: 36px 32px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); border: 1px solid #e5e7eb; }
+    .brand { font-size: 26px; font-weight: 800; color: #163B50; margin-bottom: 20px; }
+    .brand-accent { color: #10A878; }
+    .btn { background: #10A878; color: #ffffff !important; padding: 13px 30px; text-decoration: none; border-radius: 8px; font-size: 15px; font-weight: 600; display: inline-block; }
+    .info-box { background-color: #ecfdf5; border-left: 4px solid #10A878; padding: 12px 16px; border-radius: 4px; font-size: 13px; color: #065f46; margin: 20px 0; }
+    .footer { font-size: 12px; color: #9ca3af; text-align: center; margin-top: 28px; border-top: 1px solid #e5e7eb; padding-top: 16px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="brand">Roj<span class="brand-accent">mel</span> Super Admin</div>
+    <p>Hello <strong>${displayName}</strong>,</p>
+    <p>We received a request to reset the password for your Super Admin console (<strong>${user.email}</strong>).</p>
+    <div style="text-align: center; margin: 28px 0;">
+      <a href="${resetUrl}" target="_blank" class="btn">Reset Super Admin Password</a>
+    </div>
+    <div class="info-box">This reset link is valid for <strong>15 minutes only</strong>.</div>
+    <p style="font-size: 13px; word-break: break-all;">Fallback link: <a href="${resetUrl}">${resetUrl}</a></p>
+    <div class="footer">&copy; ${new Date().getFullYear()} Rojmel Admin Console</div>
+  </div>
+</body>
+</html>`;
+
+    try {
+      await sendEmail({
+        email: user.email,
+        subject: 'Rojmel Super Admin - Password Reset Request',
+        html: htmlMessage,
+      });
+      return res.status(200).json(genericResponse);
+    } catch (emailError) {
+      console.error('[Rojmel Admin SMTP Error]:', emailError.message);
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to send reset email. Please verify SMTP configuration.',
+      });
+    }
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to process forgot password request',
+      error: error.message,
+    });
+  }
+};
+
+// @desc    Verify Super Admin Reset Token
+// @route   GET /api/admin/reset-password/:token
+// @access  Public
+const adminVerifyResetToken = async (req, res) => {
+  try {
+    const { token } = req.params;
+    const resetPasswordToken = crypto.createHash('sha256').update(token).digest('hex');
+
+    const user = await User.findOne({
+      resetPasswordToken,
+      resetPasswordExpire: { $gt: Date.now() },
+      role: 'super_admin',
+    });
+
+    if (!user) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid or expired password reset token',
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      email: user.email,
+      ownerName: user.ownerName,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to verify reset token',
+      error: error.message,
+    });
+  }
+};
+
+// @desc    Reset Super Admin Password
+// @route   POST /api/admin/reset-password/:token
+// @access  Public
+const adminResetPassword = async (req, res) => {
+  try {
+    const { token } = req.params;
+    const newPassword = (req.body && (req.body.newPassword || req.body.password)) || '';
+    const confirmPassword = (req.body && req.body.confirmPassword) || '';
+
+    if (!newPassword) {
+      return res.status(400).json({
+        success: false,
+        message: 'New password is required',
+      });
+    }
+
+    if (newPassword.length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: 'Password must be at least 6 characters long',
+      });
+    }
+
+    if (confirmPassword && newPassword !== confirmPassword) {
+      return res.status(400).json({
+        success: false,
+        message: 'New password and confirm password do not match',
+      });
+    }
+
+    const resetPasswordToken = crypto.createHash('sha256').update(token).digest('hex');
+    const user = await User.findOne({
+      resetPasswordToken,
+      resetPasswordExpire: { $gt: Date.now() },
+      role: 'super_admin',
+    });
+
+    if (!user) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid or expired password reset token',
+      });
+    }
+
+    user.password = newPassword;
+    user.resetPasswordToken = undefined;
+    user.resetPasswordExpire = undefined;
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      message: 'Super Admin password has been reset successfully. Please sign in.',
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to reset password',
+      error: error.message,
+    });
+  }
+};
+
+// @desc    Update user / vendor by ID (Super Admin only)
+// @route   PATCH /api/admin/all-users/:id
+// @access  Private / Super Admin
+const updateUserById = async (req, res) => {
+  try {
+    const numId = Number(req.params.id);
+    if (isNaN(numId)) {
+      return res.status(400).json({ success: false, message: 'Invalid user ID' });
+    }
+
+    const user = await User.findById(numId).select('-password');
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    const {
+      ownerName,
+      name,
+      username,
+      email,
+      mobile,
+      shopName,
+      businessType,
+      city,
+      address,
+      approveStatus,
+    } = req.body || {};
+
+    const newName = ownerName || name || username;
+    if (newName !== undefined) {
+      if (String(newName).trim().length < 2) {
+        return res.status(400).json({ success: false, message: 'Name must be at least 2 characters long' });
+      }
+      user.ownerName = String(newName).trim();
+      user.name = String(newName).trim();
+      user.username = String(newName).trim();
+    }
+
+    if (mobile !== undefined) {
+      const cleaned = String(mobile).trim();
+      if (!/^[0-9]{10}$/.test(cleaned)) {
+        return res.status(400).json({ success: false, message: 'Mobile number must be exactly 10 digits' });
+      }
+      user.mobile = cleaned;
+    }
+
+    if (email !== undefined) {
+      const normalized = String(email).toLowerCase().trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
+        return res.status(400).json({ success: false, message: 'Please provide a valid email address' });
+      }
+      const dup = await User.findOne({ email: normalized, _id: { $ne: user._id } });
+      if (dup) {
+        return res.status(409).json({ success: false, message: 'Email is already registered to another user' });
+      }
+      user.email = normalized;
+    }
+
+    if (shopName !== undefined) user.shopName = String(shopName).trim();
+    if (businessType !== undefined) user.businessType = String(businessType).trim();
+    if (city !== undefined) user.city = String(city).trim();
+    if (address !== undefined) user.address = String(address).trim();
+
+    if (approveStatus !== undefined) {
+      const raw = String(approveStatus).trim().toLowerCase();
+      if (['approve', 'approved'].includes(raw)) user.approveStatus = 'approve';
+      else if (['reject', 'rejected'].includes(raw)) user.approveStatus = 'rejected';
+      else if (raw === 'pending') user.approveStatus = 'pending';
+      else {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid approveStatus. Allowed values: pending, approve, rejected',
+        });
+      }
+    }
+
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      message: 'User updated successfully',
+      data: {
+        _id: user._id,
+        userId: user._id,
+        ownerName: user.ownerName || user.name || '',
+        name: user.name || user.ownerName || '',
+        username: user.username || user.name || user.ownerName || '',
+        email: user.email,
+        mobile: user.mobile,
+        shopName: user.shopName || '',
+        businessType: user.businessType || '',
+        city: user.city || '',
+        address: user.address || '',
+        role: user.role || 'admin',
+        approveStatus: user.approveStatus || 'pending',
+        profileImage: user.profileImage || null,
+        createdAt: formatDate(user.createdAt),
+        updatedAt: formatDate(user.updatedAt),
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to update user',
+      error: error.message,
+    });
+  }
+};
+
+// @desc    Approve or Reject user / vendor (Super Admin only)
+// @route   PATCH /api/admin/all-users/:id/approve
+// @access  Private / Super Admin
+const approveUserById = async (req, res) => {
+  try {
+    const numId = Number(req.params.id);
+    if (isNaN(numId)) {
+      return res.status(400).json({ success: false, message: 'Invalid user ID' });
+    }
+
+    const user = await User.findById(numId).select('-password');
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    const raw = req.body?.approveStatus !== undefined
+      ? String(req.body.approveStatus).trim().toLowerCase()
+      : 'approve';
+
+    let targetStatus = 'approve';
+    if (['approve', 'approved'].includes(raw)) targetStatus = 'approve';
+    else if (['reject', 'rejected'].includes(raw)) targetStatus = 'rejected';
+    else if (raw === 'pending') targetStatus = 'pending';
+    else {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid approveStatus. Allowed values: pending, approve, rejected',
+      });
+    }
+
+    user.approveStatus = targetStatus;
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      message: `User status updated to '${targetStatus}'`,
+      data: {
+        _id: user._id,
+        ownerName: user.ownerName || user.name || '',
+        shopName: user.shopName || '',
+        email: user.email,
+        mobile: user.mobile,
+        approveStatus: user.approveStatus,
+        createdAt: formatDate(user.createdAt),
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to update user approval status',
+      error: error.message,
+    });
+  }
+};
+
+// @desc    Delete user / vendor by ID (Super Admin only)
+// @route   DELETE /api/admin/all-users/:id
+// @access  Private / Super Admin
+const deleteUserById = async (req, res) => {
+  try {
+    const numId = Number(req.params.id);
+    if (isNaN(numId)) {
+      return res.status(400).json({ success: false, message: 'Invalid user ID' });
+    }
+
+    const user = await User.findById(numId);
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    if (String(user.role || '').toLowerCase() === 'super_admin' || user._id === req.user?._id) {
+      return res.status(400).json({
+        success: false,
+        message: 'Super Admin account cannot be deleted',
+      });
+    }
+
+    await Subscription.deleteMany({ user: user._id });
+    await User.findByIdAndDelete(numId);
+
+    return res.status(200).json({
+      success: true,
+      message: 'User deleted successfully',
+      data: { _id: numId },
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to delete user',
+      error: error.message,
+    });
+  }
+};
+
 module.exports = {
+  adminLogin,
+  adminLogout,
+  adminForgotPassword,
+  adminVerifyResetToken,
+  adminResetPassword,
   getAdminProfile,
   updateAdminProfile,
   getAllUsers,
   getUserById,
+  updateUserById,
+  approveUserById,
+  deleteUserById,
 };

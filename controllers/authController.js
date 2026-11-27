@@ -72,6 +72,7 @@ const sendTokenResponse = (user, statusCode, res, message, extraData = {}) => {
       planId: user.planId !== undefined ? user.planId : (extraData.subscription ? extraData.subscription.planId : 1),
       currentPlan: user.currentPlan || (extraData.subscription ? extraData.subscription.planName : 'Free Trial'),
       paymentStatus: user.paymentStatus || 'completed',
+      approveStatus: user.approveStatus || 'pending',
       profileImage: user.profileImage || null,
       createdAt: formatDate(user.createdAt),
       updatedAt: formatDate(user.updatedAt),
@@ -278,6 +279,7 @@ const registerUser = async (req, res) => {
       planId: targetPlan._id,
       currentPlan: targetPlan.name,
       paymentStatus: 'completed',
+      approveStatus: 'pending',
     });
 
     const durationDays = targetPlan.durationDays || (isFreePlan ? 365 : 30);
@@ -336,6 +338,7 @@ const registerUser = async (req, res) => {
       paymentMethod: pMethod,
       paymentStatus: pStatus,
       status,
+      approveStatus: 'approve',
       startDate,
       endDate,
       notes: notes && typeof notes === 'string'
@@ -415,6 +418,13 @@ const loginUser = async (req, res) => {
       return res.status(401).json({
         success: false,
         message: 'Invalid email or password',
+      });
+    }
+
+    if (user.approveStatus === 'rejected') {
+      return res.status(403).json({
+        success: false,
+        message: 'Your account has been rejected by Super Admin. Please contact support.',
       });
     }
 
@@ -698,7 +708,8 @@ const resetPassword = async (req, res) => {
 // @access  Private
 const changePassword = async (req, res) => {
   try {
-    const { currentPassword, newPassword, confirmPassword } = req.body || {};
+    const { currentPassword, newPassword, confirmPassword, confirmNewPassword } = req.body || {};
+    const effectiveConfirm = confirmPassword ?? confirmNewPassword;
 
     if (!currentPassword) {
       return res.status(400).json({
@@ -721,14 +732,14 @@ const changePassword = async (req, res) => {
       });
     }
 
-    if (!confirmPassword) {
+    if (!effectiveConfirm) {
       return res.status(400).json({
         success: false,
-        message: 'Confirm password is required',
+        message: 'Confirm new password is required',
       });
     }
 
-    if (newPassword !== confirmPassword) {
+    if (newPassword !== effectiveConfirm) {
       return res.status(400).json({
         success: false,
         message: 'New password and confirm password do not match',
@@ -861,6 +872,7 @@ const getProfile = async (req, res) => {
           durationDays: activeSub.plan ? activeSub.plan.durationDays : undefined,
           billingCycle: activeSub.plan ? activeSub.plan.billingCycle : undefined,
           status: activeSub.status,
+          approveStatus: activeSub.approveStatus || 'approve',
           isActive: true,
           paymentStatus: 'completed',
           paymentMethod: activeSub.paymentMethod,
@@ -887,6 +899,7 @@ const getProfile = async (req, res) => {
             durationDays: latestSub.plan ? latestSub.plan.durationDays : undefined,
             billingCycle: latestSub.plan ? latestSub.plan.billingCycle : undefined,
             status: 'expired',
+            approveStatus: latestSub.approveStatus || 'approve',
             isActive: false,
             paymentStatus: 'pending',
             paymentMethod: latestSub.paymentMethod,
@@ -919,6 +932,7 @@ const getProfile = async (req, res) => {
         planId: user.planId !== undefined ? user.planId : 1,
         currentPlan: user.currentPlan || 'Free Trial',
         paymentStatus: user.paymentStatus || 'completed',
+        approveStatus: user.approveStatus || 'pending',
         subscription: subscriptionData,
         createdAt: formatDate(user.createdAt),
         updatedAt: formatDate(user.updatedAt),
