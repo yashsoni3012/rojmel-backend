@@ -5,10 +5,11 @@ const Subscription = require('../models/Subscription');
 const { SubscriptionPlan } = require('../models/SubscriptionPlan');
 const { processProfileImage } = require('../utils/imageUploadHelper');
 const { formatDate } = require('../utils/dateAndCategoryHelper');
-const { extractToken, isTokenBlacklisted, blacklistToken } = require('../middleware/authMiddleware');
+const { extractToken, extractAdminToken, isTokenBlacklisted, blacklistToken } = require('../middleware/authMiddleware');
 const generateToken = require('../utils/generateToken');
 const sendEmail = require('../utils/sendEmail');
 const { resetLoginEmailLimit } = require('../middleware/authRateLimit.middleware');
+const { setCachedEmailExists, invalidateCachedEmail } = require('../config/redis');
 
 const getAdminCookieOptions = (isClearing = false) => {
   const isProduction = process.env.NODE_ENV === 'production';
@@ -56,7 +57,7 @@ const resolveAdminUser = async (req) => {
     return await User.findById(req.user._id).select('-password');
   }
 
-  const token = extractToken(req);
+  const token = extractAdminToken(req);
   if (!token || isTokenBlacklisted(token)) {
     return null;
   }
@@ -296,6 +297,7 @@ const getAllUsers = async (req, res) => {
       shopName: u.shopName || '',
       email: u.email,
       mobile: u.mobile,
+      profileImage: u.profileImage || null,
       approveStatus: u.approveStatus || 'pending',
       createdAt: formatDate(u.createdAt),
     }));
@@ -446,8 +448,8 @@ const adminLogin = async (req, res) => {
     await resetLoginEmailLimit(normalizedEmail);
 
     const token = generateToken(user._id, 'super_admin');
-    res.clearCookie('token', getAdminCookieOptions(true));
-    res.cookie('token', token, getAdminCookieOptions(false));
+    res.clearCookie('adminToken', getAdminCookieOptions(true));
+    res.cookie('adminToken', token, getAdminCookieOptions(false));
 
     return res.status(200).json({
       success: true,
@@ -467,13 +469,13 @@ const adminLogin = async (req, res) => {
 // @route   POST /api/admin/logout
 // @access  Private / Super Admin
 const adminLogout = (req, res) => {
-  const token = req.token || extractToken(req);
+  const token = req.token || extractAdminToken(req);
   if (token) {
     blacklistToken(token);
   }
   const clearOptions = getAdminCookieOptions(true);
-  res.clearCookie('token', clearOptions);
-  res.cookie('token', '', clearOptions);
+  res.clearCookie('adminToken', clearOptions);
+  res.cookie('adminToken', '', clearOptions);
 
   return res.status(200).json({
     success: true,
@@ -721,7 +723,11 @@ const updateUserById = async (req, res) => {
       if (dup) {
         return res.status(409).json({ success: false, message: 'Email is already registered to another user' });
       }
+      if (user.email && user.email !== normalized) {
+        await invalidateCachedEmail(user.email);
+      }
       user.email = normalized;
+      await setCachedEmailExists(normalized, true, 300);
     }
 
     if (shopName !== undefined) user.shopName = String(shopName).trim();
@@ -854,6 +860,7 @@ const deleteUserById = async (req, res) => {
 
     await Subscription.deleteMany({ user: user._id });
     await User.findByIdAndDelete(numId);
+    await invalidateCachedEmail(user.email);
 
     return res.status(200).json({
       success: true,

@@ -56,6 +56,49 @@ const extractToken = (req) => {
   return token.trim();
 };
 
+/**
+ * Extracts Super Admin JWT token:
+ * Prioritizes dedicated `adminToken` cookie so vendor login/logout never overwrites Super Admin session,
+ * then checks Authorization/custom headers, then falls back to `token` cookie.
+ */
+const extractAdminToken = (req) => {
+  let token = null;
+
+  if (req.cookies && req.cookies.adminToken) {
+    token = req.cookies.adminToken;
+  }
+
+  if (!token && req.headers && req.headers.cookie) {
+    const match = req.headers.cookie.match(/(?:^|;\s*)adminToken=([^;]+)/);
+    if (match) {
+      token = decodeURIComponent(match[1]);
+    }
+  }
+
+  if (!token && req.headers && req.headers.authorization) {
+    const authHeader = req.headers.authorization.trim();
+    if (authHeader.startsWith('Bearer ')) {
+      token = authHeader.substring(7).trim();
+    } else if (!authHeader.includes(' ')) {
+      token = authHeader;
+    }
+  }
+
+  if (!token && req.headers) {
+    token = req.headers['x-auth-token'] || req.headers['token'] || null;
+  }
+
+  if (!token) {
+    return extractToken(req);
+  }
+
+  if (token === 'null' || token === 'undefined' || token === '') {
+    return null;
+  }
+
+  return token.trim();
+};
+
 const protect = async (req, res, next) => {
   const token = extractToken(req);
 
@@ -99,7 +142,7 @@ const protect = async (req, res, next) => {
  * Otherwise returns 401 "Authentication required".
  */
 const requireSuperAdmin = async (req, res, next) => {
-  const token = extractToken(req);
+  const token = extractAdminToken(req);
 
   // If no token or token is blacklisted (logged out)
   if (!token || isTokenBlacklisted(token)) {
@@ -151,4 +194,5 @@ module.exports = {
   blacklistToken,
   isTokenBlacklisted,
   extractToken,
+  extractAdminToken,
 };

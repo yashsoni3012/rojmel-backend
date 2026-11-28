@@ -48,6 +48,20 @@ router.route('/all-users/:id/approve')
   .patch(requireSuperAdmin, approveUserById)
   .put(requireSuperAdmin, approveUserById);
 
+// Aliases for /users
+router.route('/users')
+  .get(requireSuperAdmin, getAllUsers);
+
+router.route('/users/:id')
+  .get(requireSuperAdmin, getUserById)
+  .patch(requireSuperAdmin, updateUserById)
+  .put(requireSuperAdmin, updateUserById)
+  .delete(requireSuperAdmin, deleteUserById);
+
+router.route('/users/:id/approve')
+  .patch(requireSuperAdmin, approveUserById)
+  .put(requireSuperAdmin, approveUserById);
+
 // Aliases for /vendors
 router.route('/vendors')
   .get(requireSuperAdmin, getAllUsers);

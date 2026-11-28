@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const {
+  checkEmailAvailability,
   registerUser,
   loginUser,
   logoutUser,
@@ -25,6 +26,8 @@ const {
 } = require('../middleware/authRateLimit.middleware');
 
 // Public auth routes (Protected by rate limiters)
+router.get('/check-email', checkEmailAvailability);
+router.post('/check-email', checkEmailAvailability);
 router.post('/register', registerIpLimiter, registerEmailLimiter, registerUser);
 router.post('/login', loginIpLimiter, loginEmailLimiter, loginUser);
 router.post('/forgot-password', forgotPasswordIpLimiter, forgotPasswordEmailLimiter, forgotPassword);

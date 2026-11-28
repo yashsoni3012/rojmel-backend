@@ -10,6 +10,7 @@ const { processProfileImage } = require('../utils/imageUploadHelper');
 const { formatDate } = require('../utils/dateAndCategoryHelper');
 const { blacklistToken, extractToken } = require('../middleware/authMiddleware');
 const { resetLoginEmailLimit } = require('../middleware/authRateLimit.middleware');
+const { getCachedEmailExists, setCachedEmailExists } = require('../config/redis');
 
 const formatYMD = (date) => {
   if (!date) return null;
@@ -79,6 +80,59 @@ const sendTokenResponse = (user, statusCode, res, message, extraData = {}) => {
       ...extraData,
     },
   });
+};
+
+// @desc    Check if an email is already registered (Redis-cached for instant UI feedback)
+// @route   GET /api/auth/check-email?email=... | POST /api/auth/check-email
+// @access  Public
+const checkEmailAvailability = async (req, res) => {
+  try {
+    const rawEmail = req.query?.email || req.body?.email || '';
+    const effectiveEmail = String(rawEmail).trim().toLowerCase();
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    if (!effectiveEmail || !emailRegex.test(effectiveEmail)) {
+      return res.status(400).json({
+        success: false,
+        exists: false,
+        available: false,
+        message: 'Please provide a valid email address',
+      });
+    }
+
+    const cached = await getCachedEmailExists(effectiveEmail);
+    if (cached.hit) {
+      return res.status(200).json({
+        success: true,
+        exists: cached.exists,
+        available: !cached.exists,
+        source: cached.source,
+        message: cached.exists
+          ? 'Email ID already exists, please choose another email ID'
+          : 'Email ID is available',
+      });
+    }
+
+    const userExists = Boolean(await User.exists({ email: effectiveEmail }));
+    await setCachedEmailExists(effectiveEmail, userExists, 300);
+
+    return res.status(200).json({
+      success: true,
+      exists: userExists,
+      available: !userExists,
+      source: 'db',
+      message: userExists
+        ? 'Email ID already exists, please choose another email ID'
+        : 'Email ID is available',
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      exists: false,
+      message: 'Failed to check email availability',
+      error: error.message,
+    });
+  }
 };
 
 // @desc    Register a new user / shop owner & automatically allot subscription plan
@@ -201,9 +255,10 @@ const registerUser = async (req, res) => {
     // Check if user with this email already exists
     const userExists = await User.findOne({ email: effectiveEmail });
     if (userExists) {
+      await setCachedEmailExists(effectiveEmail, true, 300);
       return res.status(409).json({
         success: false,
-        message: 'User already exists with this email address',
+        message: 'Email ID already exists, please choose another email ID',
       });
     }
 
@@ -281,6 +336,8 @@ const registerUser = async (req, res) => {
       paymentStatus: 'completed',
       approveStatus: 'pending',
     });
+
+    await setCachedEmailExists(effectiveEmail, true, 300);
 
     const durationDays = targetPlan.durationDays || (isFreePlan ? 365 : 30);
     const startDate = now;
@@ -371,6 +428,12 @@ const registerUser = async (req, res) => {
     // Send response without exposing token in body
     return sendTokenResponse(user, 201, res, 'User registered successfully', subscriptionData);
   } catch (error) {
+    if (error && error.code === 11000 && error.keyPattern?.email) {
+      return res.status(409).json({
+        success: false,
+        message: 'Email ID already exists, please choose another email ID',
+      });
+    }
     res.status(500).json({
       success: false,
       message: 'Failed to register user',
@@ -952,22 +1015,52 @@ const getProfile = async (req, res) => {
 // @access  Private
 const updateProfile = async (req, res) => {
   try {
-    const { ownerName, name, mobile, shopName, businessType, city, address, profileImage } = req.body || {};
+    const {
+      ownerName,
+      name,
+      username,
+      mobile,
+      shopName,
+      businessType,
+      city,
+      address,
+      profileImage,
+    } = req.body || {};
+
     const user = await User.findById(req.user._id).select('-password');
 
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
 
-    if (ownerName !== undefined) {
-      user.ownerName = ownerName.trim();
-      user.name = ownerName.trim();
+    const effectiveName = name !== undefined ? name : ownerName;
+    if (effectiveName !== undefined && String(effectiveName).trim()) {
+      const trimmedName = String(effectiveName).trim();
+      user.name = trimmedName;
+      user.ownerName = trimmedName;
+      user.username = trimmedName;
+    } else if (username !== undefined && String(username).trim()) {
+      user.username = String(username).trim();
     }
-    if (mobile !== undefined) user.mobile = String(mobile).trim();
-    if (shopName !== undefined) user.shopName = shopName.trim();
-    if (businessType !== undefined) user.businessType = businessType.trim();
-    if (city !== undefined) user.city = city.trim();
-    if (address !== undefined) user.address = address.trim();
+
+    if (mobile !== undefined) {
+      const cleanMobile = String(mobile).trim();
+      if (cleanMobile) {
+        if (!/^[0-9]{10}$/.test(cleanMobile)) {
+          return res.status(400).json({
+            success: false,
+            message: 'Mobile number must be exactly 10 digits',
+          });
+        }
+        user.mobile = cleanMobile;
+      }
+    }
+
+    if (shopName !== undefined) user.shopName = String(shopName).trim();
+    if (businessType !== undefined) user.businessType = String(businessType).trim();
+    if (city !== undefined) user.city = String(city).trim();
+    if (address !== undefined) user.address = String(address).trim();
+
     if (profileImage !== undefined || (req.files && req.files.length > 0)) {
       user.profileImage = processProfileImage(
         profileImage,
@@ -976,13 +1069,8 @@ const updateProfile = async (req, res) => {
         user.profileImage
       );
     }
-    const effectiveName = name || ownerName;
-    if (effectiveName !== undefined) {
-      user.name = effectiveName.trim();
-      user.ownerName = effectiveName.trim();
-    }
 
-    await user.save();
+    await user.save({ validateModifiedOnly: true });
 
     res.status(200).json({
       success: true,
@@ -1002,6 +1090,7 @@ const updateProfile = async (req, res) => {
         address: user.address,
         profileImage: user.profileImage || null,
         role: user.role,
+        approveStatus: user.approveStatus || 'pending',
         createdAt: formatDate(user.createdAt),
         updatedAt: formatDate(user.updatedAt),
       },
@@ -1009,7 +1098,7 @@ const updateProfile = async (req, res) => {
   } catch (error) {
     res.status(500).json({
       success: false,
-      message: 'Failed to update profile',
+      message: error.message || 'Failed to update profile',
       error: error.message,
     });
   }
@@ -1018,6 +1107,7 @@ const updateProfile = async (req, res) => {
 module.exports = {
   getProfile,
   updateProfile,
+  checkEmailAvailability,
   registerUser,
   loginUser,
   logoutUser,
