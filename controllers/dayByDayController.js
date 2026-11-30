@@ -129,7 +129,7 @@ const getDayByDay = async (req, res) => {
       search,
       activityFilter = 'all',
       page = 1,
-      limit = 31,
+      limit = 20,
       item_per_page,
       sortBy = 'date',
       order = 'desc',
@@ -325,7 +325,7 @@ const getDayByDay = async (req, res) => {
     });
 
     const totalDays = daysArray.length;
-    const { page: currentPage, limit: itemPerPage, skip } = getPaginationParams(req.query, 31);
+    const { page: currentPage, limit: itemPerPage, skip } = getPaginationParams(req.query, 20);
     const paginatedDays = daysArray.slice(skip, skip + itemPerPage);
     const pagInfo = formatPagination(totalDays, currentPage, itemPerPage);
 

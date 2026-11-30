@@ -128,6 +128,13 @@ const apiEndpointsHandler = (req, res) => {
       getProfile: '/api/admin/profile',
       updateProfile: '/api/admin/profile',
       changePassword: '/api/admin/change-password',
+      analyticsOverview: '/api/admin/analytics/overview',
+      analyticsPages: '/api/admin/analytics/pages',
+      analyticsEvents: '/api/admin/analytics/events',
+      analyticsTraffic: '/api/admin/analytics/traffic',
+      analyticsAudience: '/api/admin/analytics/audience',
+      analyticsNavigation: '/api/admin/analytics/navigation',
+      analyticsRealtime: '/api/admin/analytics/realtime',
     },
     userRoutes: {
       categories: '/api/categories',

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Pagination helper to parse any frontend pagination request format
  * and return standard pagination response:
  * {
@@ -6,7 +6,7 @@
  *     total_items: 2,
  *     total_page: 1,
  *     current_page: 1,
- *     item_per_page: 15,
+ *     item_per_page: 20,
  *     has_more: false
  *   }
  * }
@@ -15,10 +15,10 @@
 /**
  * Extracts and normalizes page, limit, and skip from req.query
  * @param {Object} query - req.query
- * @param {Number} defaultLimit - default items per page (default: 15)
+ * @param {Number} defaultLimit - default items per page (default: 20)
  * @returns {{ page: number, limit: number, skip: number }}
  */
-const getPaginationParams = (query = {}, defaultLimit = 15) => {
+const getPaginationParams = (query = {}, defaultLimit = 20) => {
   let page = 1;
   if (query.page !== undefined && query.page !== null && query.page !== '') {
     page = parseInt(query.page, 10);

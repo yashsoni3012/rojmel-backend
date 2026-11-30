@@ -59,7 +59,7 @@ const getExpenses = async (req, res) => {
       ];
     }
 
-    const { page: currentPage, limit: itemPerPage, skip } = getPaginationParams(req.query, 15);
+    const { page: currentPage, limit: itemPerPage, skip } = getPaginationParams(req.query, 20);
 
     const sortOrder = order === 'asc' ? 1 : -1;
     const sortField = sortBy === 'id' ? '_id' : sortBy;
