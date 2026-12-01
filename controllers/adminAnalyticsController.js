@@ -1,393 +1,183 @@
-const ga4Service = require('../services/ga4Service');
+const vercelAnalyticsService = require('../services/vercelAnalyticsService');
 const { getPaginationParams } = require('../utils/paginationHelper');
 
-const handleAnalyticsError = (res, error, fallbackMessage) => {
-  if (error?.statusCode === 400) {
-    return res.status(400).json({
-      success: false,
-      configured: true,
-      status: 'validation_error',
-      message: error.message,
+const SOURCE = 'vercel_web_analytics';
+
+const handleAnalyticsError = (res, error, dateRange = null) => {
+  const isConfigurationError = error?.code === 'CONFIGURATION_ERROR';
+  const isValidationError = error?.code === 'VALIDATION_ERROR';
+  const isRateLimited = error?.statusCode === 429;
+  const isReportingWindowError = error?.statusCode === 410;
+  const isAuthError = error?.statusCode === 401 || error?.statusCode === 403;
+  const statusCode = isValidationError
+    ? 400
+    : isConfigurationError
+    ? 503
+    : isRateLimited
+    ? 503
+    : 502;
+
+  if (!isValidationError && !isConfigurationError) {
+    console.error('[Vercel Web Analytics Error]', {
+      code: error?.code || 'UPSTREAM_ERROR',
+      upstreamStatus: error?.statusCode || null,
     });
   }
 
-  // Never leak credentials or internal stack traces in API responses
-  const safeMsg = String(error?.message || fallbackMessage || 'GA4 analytics request failed');
-  console.error('[GA4 Analytics Error]:', safeMsg);
+  const message = isConfigurationError
+    ? error.message
+    : isValidationError
+    ? error.message
+    : isRateLimited
+    ? 'Vercel Web Analytics is rate limited. Please retry after the indicated delay.'
+    : isReportingWindowError
+    ? 'The selected date range exceeds the reporting window available for this Vercel plan.'
+    : isAuthError
+    ? 'Vercel Web Analytics rejected the configured credentials or project access.'
+    : error?.code === 'UPSTREAM_TIMEOUT'
+    ? 'Vercel Web Analytics did not respond before the request timed out.'
+    : error?.code === 'INVALID_UPSTREAM_RESPONSE'
+    ? 'Vercel Web Analytics returned an unexpected response.'
+    : 'Unable to fetch analytics from Vercel Web Analytics. Check project access and reporting-window availability.';
 
-  return res.status(502).json({
+  const response = {
     success: false,
-    configured: true,
-    status: 'ga4_error',
-    message: 'Unable to fetch analytics from Google Analytics 4. Please verify GA4 property access and configuration.',
-  });
-};
-
-const sendSetupRequired = (res, emptyData, dateRange = null, reason = '') => {
-  const payload = {
-    success: true,
-    configured: false,
-    status: 'setup_required',
-    message: reason || 'GA4 analytics is not configured. Set GA4_PROPERTY_ID and GA4_SERVICE_ACCOUNT_JSON.',
-    data: emptyData,
+    source: SOURCE,
+    configured: !isConfigurationError,
+    status: isValidationError
+      ? 'validation_error'
+      : isConfigurationError
+      ? 'configuration_error'
+      : isRateLimited
+      ? 'rate_limited'
+      : isReportingWindowError
+      ? 'reporting_window_exceeded'
+      : isAuthError
+      ? 'upstream_auth_error'
+      : 'vercel_error',
+    message,
+    data: null,
+    unavailableMetrics: [],
   };
   if (dateRange) {
-    payload.dateRange = {
+    response.dateRange = {
       preset: dateRange.preset,
       startDate: dateRange.startDate,
       endDate: dateRange.endDate,
+      timezone: dateRange.timezone,
     };
   }
-  return res.status(200).json(payload);
-};
-
-const isBypassCache = (req) => String(req.query?.refresh || '').toLowerCase() === 'true';
-
-// @desc    GA4 Overview metrics & daily trend
-// @route   GET /api/admin/analytics/overview
-// @access  Private / Super Admin
-const getAnalyticsOverview = async (req, res) => {
-  try {
-    const dateRange = ga4Service.parseDateRange(req.query);
-    const result = await ga4Service.getOverview(dateRange, isBypassCache(req));
-
-    if (!result.configured) {
-      return sendSetupRequired(
-        res,
-        {
-          summary: {
-            totalUsers: 0,
-            totalVisitors: 0,
-            activeUsers: 0,
-            newUsers: 0,
-            sessions: 0,
-            pageViews: 0,
-            averageSessionDuration: 0,
-            averageSessionDurationSeconds: 0,
-            engagementTime: 0,
-            bounceRate: 0,
-            engagementRate: 0,
-          },
-          daily: [],
-          trend: [],
-        },
-        dateRange,
-        result.reason
-      );
-    }
-
-    const hasData =
-      result.data.summary.totalUsers > 0 ||
-      result.data.summary.sessions > 0 ||
-      result.data.trend.length > 0;
-
-    return res.status(200).json({
-      success: true,
-      configured: true,
-      status: hasData ? 'ok' : 'empty',
-      message: hasData
-        ? 'GA4 overview fetched successfully'
-        : 'No GA4 overview data found for the selected date range',
-      dateRange: {
-        preset: dateRange.preset,
-        startDate: dateRange.startDate,
-        endDate: dateRange.endDate,
-      },
-      meta: {
-        cached: result.cached,
-        cacheTtlSeconds: 300,
-      },
-      data: result.data,
-    });
-  } catch (error) {
-    return handleAnalyticsError(res, error, 'Failed to fetch GA4 overview');
+  if (Number.isFinite(error?.retryAfterSeconds)) {
+    response.retryAfterSeconds = error.retryAfterSeconds;
   }
+  return res.status(statusCode).json(response);
 };
 
-// @desc    GA4 Page-wise views, users, and engagement time
-// @route   GET /api/admin/analytics/pages
-// @access  Private / Super Admin
-const getAnalyticsPages = async (req, res) => {
-  try {
-    const dateRange = ga4Service.parseDateRange(req.query);
-    const { page, limit } = getPaginationParams(req.query, 20);
-    const search = req.query?.search || '';
+const dateRangeResponse = (dateRange) => ({
+  preset: dateRange.preset,
+  startDate: dateRange.startDate,
+  endDate: dateRange.endDate,
+  timezone: dateRange.timezone,
+});
 
-    const result = await ga4Service.getPages(dateRange, {
-      page,
-      limit,
-      search,
+const sendAnalytics = (res, result, dateRange, successMessage, emptyMessage) => {
+  const hasData = (value) => {
+    if (Array.isArray(value)) return value.length > 0;
+    if (value && typeof value === 'object') {
+      return Object.values(value).some((entry) => hasData(entry));
+    }
+    return typeof value === 'number' && value > 0;
+  };
+  const dataAvailable = hasData(result.data);
+  return res.status(200).json({
+    success: true,
+    source: SOURCE,
+    configured: true,
+    status: dataAvailable ? 'ok' : 'empty',
+    message: dataAvailable ? successMessage : emptyMessage,
+    dateRange: dateRangeResponse(dateRange),
+    unavailableMetrics: result.unavailableMetrics || [],
+    ...(result.meta ? { meta: result.meta } : {}),
+    ...(result.pagination ? { pagination: result.pagination } : {}),
+    data: result.data,
+  });
+};
+
+const getOptions = (req) => {
+  const { page, limit } = getPaginationParams(req.query, 20);
+  return {
+    page,
+    limit,
+    search: req.query?.search || '',
+  };
+};
+
+const isBypassCache = (req) =>
+  String(req.query?.refresh || '').toLowerCase() === 'true';
+
+const handleDateRangeEndpoint = (method, successMessage, emptyMessage) => async (req, res) => {
+  let dateRange;
+  try {
+    dateRange = vercelAnalyticsService.parseDateRange(req.query);
+    const options = getOptions(req);
+    const result = await vercelAnalyticsService[method](dateRange, {
+      ...options,
       bypassCache: isBypassCache(req),
     });
-
-    if (!result.configured) {
-      return sendSetupRequired(res, [], dateRange, result.reason);
-    }
-
-    const hasData = result.data.length > 0;
-    return res.status(200).json({
-      success: true,
-      configured: true,
-      status: hasData ? 'ok' : 'empty',
-      message: hasData
-        ? 'GA4 page analytics fetched successfully'
-        : 'No page analytics data found for the selected date range',
-      dateRange: {
-        preset: dateRange.preset,
-        startDate: dateRange.startDate,
-        endDate: dateRange.endDate,
-      },
-      meta: {
-        cached: result.cached,
-        cacheTtlSeconds: 300,
-      },
-      pagination: result.pagination,
-      data: result.data,
-    });
+    return sendAnalytics(res, result, dateRange, successMessage, emptyMessage);
   } catch (error) {
-    return handleAnalyticsError(res, error, 'Failed to fetch GA4 page analytics');
+    return handleAnalyticsError(res, error, dateRange);
   }
 };
 
-// @desc    GA4 Event and button click statistics
-// @route   GET /api/admin/analytics/events
-// @access  Private / Super Admin
-const getAnalyticsEvents = async (req, res) => {
-  try {
-    const dateRange = ga4Service.parseDateRange(req.query);
-    const { page, limit } = getPaginationParams(req.query, 20);
-    const search = req.query?.search || '';
+const getAnalyticsOverview = handleDateRangeEndpoint(
+  'getOverview',
+  'Vercel Web Analytics overview fetched successfully.',
+  'No visit data found for the selected date range.'
+);
 
-    const result = await ga4Service.getEvents(dateRange, {
-      page,
-      limit,
-      search,
-      bypassCache: isBypassCache(req),
-    });
+const getAnalyticsPages = handleDateRangeEndpoint(
+  'getPages',
+  'Vercel Web Analytics page data fetched successfully.',
+  'No page data found for the selected date range.'
+);
 
-    if (!result.configured) {
-      return sendSetupRequired(
-        res,
-        {
-          summary: { totalEvents: 0, uniqueEventTypes: 0, totalButtonClicks: 0 },
-          buttonClicks: [],
-          events: [],
-        },
-        dateRange,
-        result.reason
-      );
-    }
+const getAnalyticsEvents = handleDateRangeEndpoint(
+  'getEvents',
+  'Vercel custom event data fetched successfully.',
+  'No custom events found for the selected date range.'
+);
 
-    const hasData = result.data.events.length > 0;
-    return res.status(200).json({
-      success: true,
-      configured: true,
-      status: hasData ? 'ok' : 'empty',
-      message: hasData
-        ? 'GA4 event analytics fetched successfully'
-        : 'No event data found for the selected date range',
-      dateRange: {
-        preset: dateRange.preset,
-        startDate: dateRange.startDate,
-        endDate: dateRange.endDate,
-      },
-      meta: {
-        cached: result.cached,
-        cacheTtlSeconds: 300,
-      },
-      pagination: result.pagination,
-      data: result.data,
-    });
-  } catch (error) {
-    return handleAnalyticsError(res, error, 'Failed to fetch GA4 events');
-  }
-};
+const getAnalyticsTraffic = handleDateRangeEndpoint(
+  'getTraffic',
+  'Vercel Web Analytics traffic data fetched successfully.',
+  'No referrer data found for the selected date range.'
+);
 
-// @desc    GA4 Traffic sources and campaigns
-// @route   GET /api/admin/analytics/traffic
-// @access  Private / Super Admin
-const getAnalyticsTraffic = async (req, res) => {
-  try {
-    const dateRange = ga4Service.parseDateRange(req.query);
-    const { page, limit } = getPaginationParams(req.query, 20);
-    const search = req.query?.search || '';
+const getAnalyticsAudience = handleDateRangeEndpoint(
+  'getAudience',
+  'Vercel Web Analytics audience data fetched successfully.',
+  'No audience data found for the selected date range.'
+);
 
-    const result = await ga4Service.getTraffic(dateRange, {
-      page,
-      limit,
-      search,
-      bypassCache: isBypassCache(req),
-    });
+const getAnalyticsNavigation = handleDateRangeEndpoint(
+  'getNavigation',
+  'Vercel Web Analytics route data fetched successfully.',
+  'No route data found for the selected date range.'
+);
 
-    if (!result.configured) {
-      return sendSetupRequired(res, [], dateRange, result.reason);
-    }
-
-    const hasData = result.data.length > 0;
-    return res.status(200).json({
-      success: true,
-      configured: true,
-      status: hasData ? 'ok' : 'empty',
-      message: hasData
-        ? 'GA4 traffic sources fetched successfully'
-        : 'No traffic source data found for the selected date range',
-      dateRange: {
-        preset: dateRange.preset,
-        startDate: dateRange.startDate,
-        endDate: dateRange.endDate,
-      },
-      meta: {
-        cached: result.cached,
-        cacheTtlSeconds: 300,
-      },
-      pagination: result.pagination,
-      data: result.data,
-    });
-  } catch (error) {
-    return handleAnalyticsError(res, error, 'Failed to fetch GA4 traffic sources');
-  }
-};
-
-// @desc    GA4 Audience (Country, City, Device, Browser)
-// @route   GET /api/admin/analytics/audience
-// @access  Private / Super Admin
-const getAnalyticsAudience = async (req, res) => {
-  try {
-    const dateRange = ga4Service.parseDateRange(req.query);
-    const { page, limit } = getPaginationParams(req.query, 20);
-
-    const result = await ga4Service.getAudience(dateRange, {
-      page,
-      limit,
-      bypassCache: isBypassCache(req),
-    });
-
-    if (!result.configured) {
-      return sendSetupRequired(
-        res,
-        { countries: [], cities: [], devices: [], browsers: [] },
-        dateRange,
-        result.reason
-      );
-    }
-
-    const hasData =
-      result.data.countries.length > 0 ||
-      result.data.cities.length > 0 ||
-      result.data.devices.length > 0 ||
-      result.data.browsers.length > 0;
-
-    return res.status(200).json({
-      success: true,
-      configured: true,
-      status: hasData ? 'ok' : 'empty',
-      message: hasData
-        ? 'GA4 audience analytics fetched successfully'
-        : 'No audience data found for the selected date range',
-      dateRange: {
-        preset: dateRange.preset,
-        startDate: dateRange.startDate,
-        endDate: dateRange.endDate,
-      },
-      meta: {
-        cached: result.cached,
-        cacheTtlSeconds: 300,
-      },
-      pagination: result.pagination,
-      data: result.data,
-    });
-  } catch (error) {
-    return handleAnalyticsError(res, error, 'Failed to fetch GA4 audience');
-  }
-};
-
-// @desc    GA4 Navigation (Landing pages, Exit-candidate pages, Navigation paths)
-// @route   GET /api/admin/analytics/navigation
-// @access  Private / Super Admin
-const getAnalyticsNavigation = async (req, res) => {
-  try {
-    const dateRange = ga4Service.parseDateRange(req.query);
-    const { page, limit } = getPaginationParams(req.query, 20);
-
-    const result = await ga4Service.getNavigation(dateRange, {
-      page,
-      limit,
-      bypassCache: isBypassCache(req),
-    });
-
-    if (!result.configured) {
-      return sendSetupRequired(
-        res,
-        { landingPages: [], exitPages: [], navigationPaths: [] },
-        dateRange,
-        result.reason
-      );
-    }
-
-    const hasData =
-      result.data.landingPages.length > 0 ||
-      result.data.exitPages.length > 0 ||
-      result.data.navigationPaths.length > 0;
-
-    return res.status(200).json({
-      success: true,
-      configured: true,
-      status: hasData ? 'ok' : 'empty',
-      message: hasData
-        ? 'GA4 navigation analytics fetched successfully'
-        : 'No navigation data found for the selected date range',
-      dateRange: {
-        preset: dateRange.preset,
-        startDate: dateRange.startDate,
-        endDate: dateRange.endDate,
-      },
-      meta: {
-        cached: result.cached,
-        cacheTtlSeconds: 300,
-      },
-      pagination: result.pagination,
-      data: result.data,
-    });
-  } catch (error) {
-    return handleAnalyticsError(res, error, 'Failed to fetch GA4 navigation analytics');
-  }
-};
-
-// @desc    GA4 Realtime active users
-// @route   GET /api/admin/analytics/realtime
-// @access  Private / Super Admin
-const getAnalyticsRealtime = async (req, res) => {
-  try {
-    const result = await ga4Service.getRealtime(isBypassCache(req));
-
-    if (!result.configured) {
-      return sendSetupRequired(
-        res,
-        { activeUsers: 0, activePages: [], locations: [], devices: [] },
-        null,
-        result.reason
-      );
-    }
-
-    const hasData =
-      result.data.activeUsers > 0 || result.data.activePages.length > 0;
-
-    return res.status(200).json({
-      success: true,
-      configured: true,
-      status: hasData ? 'ok' : 'empty',
-      message: hasData
-        ? 'GA4 realtime active users fetched successfully'
-        : 'No realtime active users right now',
-      meta: {
-        cached: result.cached,
-        cacheTtlSeconds: 300,
-      },
-      data: result.data,
-    });
-  } catch (error) {
-    return handleAnalyticsError(res, error, 'Failed to fetch GA4 realtime analytics');
-  }
+const getAnalyticsRealtime = (req, res) => {
+  const result = vercelAnalyticsService.getRealtime();
+  return res.status(200).json({
+    success: true,
+    source: SOURCE,
+    supported: result.supported,
+    status: 'unsupported',
+    message:
+      'The Vercel Web Analytics REST API does not provide realtime active-user data.',
+    data: result.data,
+    unavailableMetrics: result.unavailableMetrics,
+  });
 };
 
 module.exports = {

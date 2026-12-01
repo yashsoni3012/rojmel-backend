@@ -79,11 +79,13 @@ app.use(cookieParser());
 app.use(upload.any()); // Parses multipart/form-data for Postman form-data & file uploads
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
-// Middleware to ensure all dates across ALL APIs are formatted as: dd/mm/yyyy 00:00 AM/PM
+// Format API dates for the existing UI; analytics keeps ISO date-range values.
 app.use((req, res, next) => {
   const originalJson = res.json.bind(res);
   res.json = function (body) {
-    if (body && typeof body === 'object') {
+    const isAnalyticsRoute =
+      /^\/api\/(?:admin|users|vendors)\/analytics(?:\/|$)/.test(req.path);
+    if (body && typeof body === 'object' && !isAnalyticsRoute) {
       body = formatDatesRecursively(body);
     }
     return originalJson(body);

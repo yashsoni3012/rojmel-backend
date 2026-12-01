@@ -11,7 +11,7 @@ const {
   getAnalyticsRealtime,
 } = require('../controllers/adminAnalyticsController');
 
-// All GA4 analytics routes require Super Admin authentication
+// All analytics routes require Super Admin authentication
 router.use(requireSuperAdmin);
 
 router.get('/overview', getAnalyticsOverview);

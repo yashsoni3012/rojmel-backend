@@ -88,7 +88,7 @@ router.route('/change-password')
   .patch(requireSuperAdmin, changePassword)
   .post(requireSuperAdmin, changePassword);
 
-// /api/admin/analytics/* (Protected - Super Admin GA4 Analytics)
+// /api/admin/analytics/* (Protected - Super Admin Vercel Web Analytics)
 router.use('/analytics', adminAnalyticsRoutes);
 
 module.exports = router;
