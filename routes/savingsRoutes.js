@@ -8,7 +8,7 @@ const {
   deleteSavings,
   getSavingsStats,
 } = require('../controllers/savingsController');
-const { protect } = require('../middleware/authMiddleware');
+const { protect, requireActiveSubscription } = require('../middleware/authMiddleware');
 
 // Protect all savings routes (Requires HttpOnly Cookie or Bearer token)
 router.use(protect);
@@ -19,13 +19,13 @@ router.get('/stats/summary', getSavingsStats);
 // /api/savings
 router.route('/')
   .get(getSavings)
-  .post(createSavings);
+  .post(requireActiveSubscription, createSavings);
 
 // /api/savings/:id
 router.route('/:id')
   .get(getSavingsById)
-  .patch(updateSavings)
-  .put(updateSavings)
-  .delete(deleteSavings);
+  .patch(requireActiveSubscription, updateSavings)
+  .put(requireActiveSubscription, updateSavings)
+  .delete(requireActiveSubscription, deleteSavings);
 
 module.exports = router;

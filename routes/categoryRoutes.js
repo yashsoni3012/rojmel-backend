@@ -7,7 +7,7 @@ const {
   updateCategory,
   deleteCategory,
 } = require('../controllers/categoryController');
-const { protect } = require('../middleware/authMiddleware');
+const { protect, requireActiveSubscription } = require('../middleware/authMiddleware');
 
 // Protect all category routes (Requires HttpOnly Cookie or Bearer token)
 router.use(protect);
@@ -15,14 +15,14 @@ router.use(protect);
 // /api/categories
 router.route('/')
   .get(getCategories)
-  .post(createCategory);
+  .post(requireActiveSubscription, createCategory);
 
 // /api/categories/:id
 router.route('/:id')
   .get(getCategoryById)
-  .patch(updateCategory)
-  .put(updateCategory)
-  .delete(deleteCategory);
+  .patch(requireActiveSubscription, updateCategory)
+  .put(requireActiveSubscription, updateCategory)
+  .delete(requireActiveSubscription, deleteCategory);
 
 module.exports = router;
 

@@ -240,7 +240,8 @@ const getAllUsers = async (req, res) => {
       item_per_page,
       search,
       role,
-      approveStatus,
+      isActive,
+      status,
       planId,
       sortBy = '_id',
       order = 'desc',
@@ -257,8 +258,14 @@ const getAllUsers = async (req, res) => {
       query.role = String(role).trim();
     }
 
-    if (approveStatus && approveStatus !== 'all') {
-      query.approveStatus = String(approveStatus).trim().toLowerCase();
+    const activeFilterRaw = isActive !== undefined ? isActive : status;
+    if (activeFilterRaw !== undefined && activeFilterRaw !== '' && activeFilterRaw !== 'all') {
+      const norm = String(activeFilterRaw).trim().toLowerCase();
+      if (['true', '1', 'active'].includes(norm)) {
+        query.isActive = { $ne: false };
+      } else if (['false', '0', 'inactive'].includes(norm)) {
+        query.isActive = false;
+      }
     }
 
     if (planId !== undefined && planId !== '') {
@@ -299,7 +306,7 @@ const getAllUsers = async (req, res) => {
       email: u.email,
       mobile: u.mobile,
       profileImage: u.profileImage || null,
-      approveStatus: u.approveStatus || 'pending',
+      isActive: u.isActive !== false,
       createdAt: formatDate(u.createdAt),
     }));
 
@@ -365,8 +372,8 @@ const getUserById = async (req, res) => {
         code: snap.code || 'free',
         price: Number(activeSub.price !== undefined ? activeSub.price : activeSub.amount) || 0,
         amount: Number(activeSub.amount) || 0,
-        duration: snap.duration || '3 Months',
-        durationDays: snap.durationDays || 90,
+        duration: snap.duration || '30 Days',
+        durationDays: snap.durationDays || 30,
         billingCycle: snap.billingCycle || 'free',
         features: snap.features,
         status: activeSub.status,
@@ -394,7 +401,8 @@ const getUserById = async (req, res) => {
         city: user.city || '',
         address: user.address || '',
         role: user.role || 'admin',
-        approveStatus: user.approveStatus || 'pending',
+        isActive: user.isActive !== false,
+        subscription: subData,
         profileImage: user.profileImage || null,
         createdAt: formatDate(user.createdAt),
         updatedAt: formatDate(user.updatedAt),
@@ -696,7 +704,7 @@ const updateUserById = async (req, res) => {
       businessType,
       city,
       address,
-      approveStatus,
+      isActive,
     } = req.body || {};
 
     const newName = ownerName || name || username;
@@ -738,16 +746,19 @@ const updateUserById = async (req, res) => {
     if (city !== undefined) user.city = String(city).trim();
     if (address !== undefined) user.address = String(address).trim();
 
-    if (approveStatus !== undefined) {
-      const raw = String(approveStatus).trim().toLowerCase();
-      if (['approve', 'approved'].includes(raw)) user.approveStatus = 'approve';
-      else if (['reject', 'rejected'].includes(raw)) user.approveStatus = 'rejected';
-      else if (raw === 'pending') user.approveStatus = 'pending';
-      else {
-        return res.status(400).json({
-          success: false,
-          message: 'Invalid approveStatus. Allowed values: pending, approve, rejected',
-        });
+    if (isActive !== undefined) {
+      if (isActive === true || isActive === false) {
+        user.isActive = isActive;
+      } else {
+        const norm = String(isActive).trim().toLowerCase();
+        if (['true', '1', 'active'].includes(norm)) user.isActive = true;
+        else if (['false', '0', 'inactive'].includes(norm)) user.isActive = false;
+        else {
+          return res.status(400).json({
+            success: false,
+            message: 'Invalid isActive value. Expected true or false',
+          });
+        }
       }
     }
 
@@ -769,7 +780,7 @@ const updateUserById = async (req, res) => {
         city: user.city || '',
         address: user.address || '',
         role: user.role || 'admin',
-        approveStatus: user.approveStatus || 'pending',
+        isActive: user.isActive !== false,
         profileImage: user.profileImage || null,
         createdAt: formatDate(user.createdAt),
         updatedAt: formatDate(user.updatedAt),
@@ -784,10 +795,10 @@ const updateUserById = async (req, res) => {
   }
 };
 
-// @desc    Approve or Reject user / vendor (Super Admin only)
-// @route   PATCH /api/admin/all-users/:id/approve
+// @desc    Toggle user / vendor Active or Inactive status (Super Admin only)
+// @route   PATCH /api/admin/all-users/:id/status
 // @access  Private / Super Admin
-const approveUserById = async (req, res) => {
+const updateUserStatus = async (req, res) => {
   try {
     const numId = Number(req.params.id);
     if (isNaN(numId)) {
@@ -799,45 +810,57 @@ const approveUserById = async (req, res) => {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
 
-    const raw = req.body?.approveStatus !== undefined
-      ? String(req.body.approveStatus).trim().toLowerCase()
-      : 'approve';
+    let nextIsActive;
+    if (req.body?.isActive !== undefined) {
+      const raw = req.body.isActive;
+      if (raw === true || raw === false) {
+        nextIsActive = raw;
+      } else {
+        const norm = String(raw).trim().toLowerCase();
+        if (['true', '1', 'active'].includes(norm)) nextIsActive = true;
+        else if (['false', '0', 'inactive'].includes(norm)) nextIsActive = false;
+      }
+    } else if (req.body?.status !== undefined) {
+      const norm = String(req.body.status).trim().toLowerCase();
+      if (norm === 'active') nextIsActive = true;
+      else if (norm === 'inactive') nextIsActive = false;
+    } else {
+      nextIsActive = user.isActive === false;
+    }
 
-    let targetStatus = 'approve';
-    if (['approve', 'approved'].includes(raw)) targetStatus = 'approve';
-    else if (['reject', 'rejected'].includes(raw)) targetStatus = 'rejected';
-    else if (raw === 'pending') targetStatus = 'pending';
-    else {
+    if (nextIsActive === undefined) {
       return res.status(400).json({
         success: false,
-        message: 'Invalid approveStatus. Allowed values: pending, approve, rejected',
+        message: 'Invalid isActive value. Allowed values: true or false',
       });
     }
 
-    user.approveStatus = targetStatus;
+    user.isActive = nextIsActive;
     await user.save();
 
     return res.status(200).json({
       success: true,
-      message: `User status updated to '${targetStatus}'`,
+      message: `Vendor account ${nextIsActive ? 'activated' : 'deactivated'} successfully`,
       data: {
         _id: user._id,
         ownerName: user.ownerName || user.name || '',
         shopName: user.shopName || '',
         email: user.email,
         mobile: user.mobile,
-        approveStatus: user.approveStatus,
+        isActive: user.isActive !== false,
         createdAt: formatDate(user.createdAt),
       },
     });
   } catch (error) {
     return res.status(500).json({
       success: false,
-      message: 'Failed to update user approval status',
+      message: 'Failed to update vendor status',
       error: error.message,
     });
   }
 };
+
+const approveUserById = updateUserStatus;
 
 // @desc    Delete user / vendor by ID (Super Admin only)
 // @route   DELETE /api/admin/all-users/:id
@@ -867,7 +890,6 @@ const deleteUserById = async (req, res) => {
       {
         $set: {
           status: 'cancelled',
-          approveStatus: 'cancel',
           notes: 'Vendor account deleted (subscription & payment history preserved)',
         },
       }
@@ -900,6 +922,7 @@ module.exports = {
   getAllUsers,
   getUserById,
   updateUserById,
+  updateUserStatus,
   approveUserById,
   deleteUserById,
 };

@@ -36,8 +36,10 @@ router.get('/current', protect, getMySubscription);
 router.post('/purchase', protect, purchaseSubscription);
 router.get('/history', protect, getSubscriptionHistory);
 
-// Admin / Activation route (Super Admin only)
+// Admin / Status toggle routes (Super Admin only)
 router.get('/all', requireSuperAdmin, getAllSubscriptions);
+router.patch('/status/:id', requireSuperAdmin, activateSubscription);
+router.put('/status/:id', requireSuperAdmin, activateSubscription);
 router.patch('/activate/:id', requireSuperAdmin, activateSubscription);
 router.put('/activate/:id', requireSuperAdmin, activateSubscription);
 router.patch('/approve/:id', requireSuperAdmin, activateSubscription);

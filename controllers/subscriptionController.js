@@ -195,6 +195,8 @@ const resolvePlan = async (planIdentifier) => {
         'trial',
         'free plan',
         'free trial',
+        '30 days free',
+        '1 month free',
         '3 months free',
         '90 days free',
       ].includes(trimmed)
@@ -953,7 +955,7 @@ const getMySubscription = async (req, res) => {
           (await SubscriptionPlan.findOne({ isActive: true, isArchived: { $ne: true } }).sort({ _id: 1 })) ||
           defaultPlans[0];
 
-        const freeDays = Number(freePlan.durationDays) || 90;
+        const freeDays = Number(freePlan.durationDays) || 30;
         const startDate = new Date();
         const endDate = new Date(startDate.getTime() + freeDays * 24 * 60 * 60 * 1000);
         const freePrice = Number(freePlan.price !== undefined ? freePlan.price : freePlan.amount) || 0;
@@ -971,27 +973,26 @@ const getMySubscription = async (req, res) => {
           paymentMethod: freePrice === 0 ? 'free' : 'online',
           paymentStatus: 'completed',
           status: 'active',
-          approveStatus: 'approve',
           startDate,
           endDate,
           notes: `Automatic ${freeDays}-day ${freePlan.name || 'Free Plan'} activated`,
         });
       } else {
-        // Return latest expired or pending subscription
+        // Return latest expired / pending / cancelled subscription
         const latestSub = await Subscription.findOne({ user: userId })
           .sort({ _id: -1 })
           .populate('user', '_id ownerName name')
           .populate('plan', 'name code duration durationDays billingCycle badge description features isActive isArchived replacedByPlanId');
 
         if (latestSub) {
-          const isPendingApproval = latestSub.status === 'pending' || latestSub.approveStatus === 'pending';
-          if (!isPendingApproval && latestSub.status === 'active' && new Date(latestSub.endDate) < now) {
+          const isOverdueActive = latestSub.status === 'active' && new Date(latestSub.endDate) < now;
+          if (isOverdueActive) {
             await Subscription.findByIdAndUpdate(latestSub._id, {
               status: 'expired',
               paymentStatus: 'pending',
             });
           }
-          if (!isPendingApproval) {
+          if (latestSub.status !== 'pending') {
             await User.findByIdAndUpdate(userId, { paymentStatus: 'pending' });
           }
 
@@ -1000,11 +1001,12 @@ const getMySubscription = async (req, res) => {
           const planDoc = latestSub.plan && typeof latestSub.plan === 'object' ? latestSub.plan : null;
           const planAvailableForRenewal = Boolean(planDoc && planDoc.isActive && !planDoc.isArchived);
 
-          const effectiveStatus = isPendingApproval
-            ? 'pending'
-            : latestSub.approveStatus === 'cancel' || latestSub.status === 'cancelled'
-            ? 'cancelled'
-            : 'expired';
+          const effectiveStatus =
+            latestSub.status === 'pending'
+              ? 'pending'
+              : latestSub.status === 'cancelled'
+              ? 'cancelled'
+              : 'expired';
           const warning = computePlanWarning(effectiveStatus, 0, snap.planName);
           const cleanPrice = Number(subObj.price !== undefined ? subObj.price : subObj.amount) || 0;
           const populatedUser = (latestSub.user && typeof latestSub.user === 'object') ? latestSub.user : userSummary;
@@ -1026,9 +1028,8 @@ const getMySubscription = async (req, res) => {
               price: cleanPrice,
               amount: cleanPrice,
               paymentMethod: subObj.paymentMethod,
-              paymentStatus: isPendingApproval ? subObj.paymentStatus : (effectiveStatus === 'cancelled' ? 'cancelled' : 'pending'),
+              paymentStatus: latestSub.status === 'pending' ? subObj.paymentStatus : (effectiveStatus === 'cancelled' ? 'cancelled' : 'pending'),
               status: effectiveStatus,
-              approveStatus: latestSub.approveStatus || (isPendingApproval ? 'pending' : 'approve'),
               isActive: false,
               planAvailableForRenewal,
               isPlanArchived: Boolean(planDoc?.isArchived),
@@ -1088,7 +1089,6 @@ const getMySubscription = async (req, res) => {
         paymentMethod: subObj.paymentMethod,
         paymentStatus: normalizedPayStatus,
         status: activeSub.status,
-        approveStatus: activeSub.approveStatus || 'approve',
         isActive: true,
         planAvailableForRenewal,
         isPlanArchived: Boolean(planDoc?.isArchived),
@@ -1168,16 +1168,25 @@ const purchaseSubscription = async (req, res) => {
 
     const finalAmount = Number(plan.price !== undefined ? plan.price : plan.amount) || 0;
 
-    // All subscription purchases start with approveStatus: 'pending' until Super Admin approves
-    const approveStatus = 'pending';
-    const status = 'pending';
     let paymentStatus = 'pending';
-
     const rawReqPay = reqPaymentStatus !== undefined ? String(reqPaymentStatus).trim().toLowerCase() : '';
     if (['completed', 'complete', 'paid', 'true', 'success'].includes(rawReqPay)) {
       paymentStatus = 'completed';
-    } else if (finalAmount === 0 || plan.code === 'free' || plan._id === 1) {
+    } else if (finalAmount === 0 || plan.code === 'free' || plan._id === 1 || autoActivate !== false) {
       paymentStatus = 'completed';
+    }
+
+    const shouldActivateNow = paymentStatus === 'completed' || autoActivate !== false;
+    const status = shouldActivateNow ? 'active' : 'pending';
+
+    if (
+      shouldActivateNow &&
+      (mongoose.connection.readyState === 1 || isModelMethodStubbed(Subscription, 'updateMany'))
+    ) {
+      await Subscription.updateMany(
+        { user: userId, status: 'active' },
+        { status: 'expired' }
+      );
     }
 
     const snapshot = buildPlanSnapshotFields(plan);
@@ -1194,15 +1203,27 @@ const purchaseSubscription = async (req, res) => {
       paymentMethod: method,
       paymentStatus,
       status,
-      approveStatus,
       startDate,
       endDate,
-      notes: typeof notes === 'string' ? notes.trim() : `Subscription request for ${plan.name} plan via ${method}`,
+      notes: typeof notes === 'string' ? notes.trim() : `Subscribed to ${plan.name} plan via ${method}`,
     });
+
+    if (
+      shouldActivateNow &&
+      (mongoose.connection.readyState === 1 || isModelMethodStubbed(User, 'findByIdAndUpdate'))
+    ) {
+      await User.findByIdAndUpdate(userId, {
+        planId: plan._id,
+        currentPlan: plan.name,
+        paymentStatus: 'completed',
+      });
+    }
 
     res.status(201).json({
       success: true,
-      message: 'Subscription request submitted successfully and is pending Super Admin approval',
+      message: shouldActivateNow
+        ? `${plan.name} subscription activated successfully`
+        : 'Subscription request submitted successfully',
       data: {
         _id: subscription._id,
         planId: plan._id,
@@ -1215,8 +1236,7 @@ const purchaseSubscription = async (req, res) => {
         paymentMethod: method,
         paymentStatus,
         status,
-        approveStatus,
-        isActive: false,
+        isActive: status === 'active',
         startDate: formatYMD(startDate),
         endDate: formatYMD(endDate),
         user: userSummary,
@@ -1283,7 +1303,7 @@ const getSubscriptionHistory = async (req, res) => {
         paymentMethod: item.paymentMethod,
         paymentStatus: item.paymentStatus,
         status: st,
-        approveStatus: item.approveStatus || (st === 'cancelled' ? 'cancel' : st === 'pending' ? 'pending' : 'approve'),
+        isActive: st === 'active',
         startDate: formatYMD(item.startDate),
         endDate: formatYMD(item.endDate),
         user: uSummary,
@@ -1306,8 +1326,8 @@ const getSubscriptionHistory = async (req, res) => {
   }
 };
 
-// @desc    Super Admin: Approve, Cancel, or Set Pending for a subscription request
-// @route   PATCH /api/subscription/approve/:id (and /api/subscription/activate/:id)
+// @desc    Super Admin: Toggle a subscription Active / Inactive (or update status)
+// @route   PATCH /api/subscription/status/:id (and /api/subscription/activate/:id)
 // @access  Private / Super Admin
 const activateSubscription = async (req, res) => {
   try {
@@ -1328,42 +1348,53 @@ const activateSubscription = async (req, res) => {
       });
     }
 
-    const rawApprove = req.body?.approveStatus !== undefined
-      ? String(req.body.approveStatus).trim().toLowerCase()
-      : 'approve';
-
-    let targetApproveStatus = 'approve';
-    if (['approve', 'approved', 'active'].includes(rawApprove)) {
-      targetApproveStatus = 'approve';
-    } else if (['cancel', 'cancelled', 'canceled', 'reject', 'rejected'].includes(rawApprove)) {
-      targetApproveStatus = 'cancel';
-    } else if (rawApprove === 'pending') {
-      targetApproveStatus = 'pending';
+    let nextIsActive;
+    if (req.body?.isActive !== undefined) {
+      const raw = req.body.isActive;
+      if (raw === true || raw === false) nextIsActive = raw;
+      else {
+        const norm = String(raw).trim().toLowerCase();
+        if (['true', '1', 'active'].includes(norm)) nextIsActive = true;
+        else if (['false', '0', 'inactive', 'cancelled'].includes(norm)) nextIsActive = false;
+      }
+    } else if (req.body?.status !== undefined) {
+      const norm = String(req.body.status).trim().toLowerCase();
+      if (norm === 'active') nextIsActive = true;
+      else if (['inactive', 'cancelled', 'expired'].includes(norm)) nextIsActive = false;
+    } else if (req.body?.approveStatus !== undefined) {
+      const norm = String(req.body.approveStatus).trim().toLowerCase();
+      if (['approve', 'approved', 'active'].includes(norm)) nextIsActive = true;
+      else if (['cancel', 'cancelled', 'canceled', 'reject', 'rejected'].includes(norm)) nextIsActive = false;
     } else {
+      nextIsActive = subscription.status !== 'active';
+    }
+
+    if (nextIsActive === undefined) {
       return res.status(400).json({
         success: false,
-        message: 'Invalid approveStatus. Allowed values: pending, approve, cancel',
+        message: 'Invalid isActive value. Allowed values: true or false',
       });
     }
 
     const targetUid = subscription.user?._id || subscription.user;
     const planDoc = await SubscriptionPlan.findById(subscription.plan);
-    // Use snapshotted durationDays captured on the subscription first so edited plans never alter existing validity
-    const durationDays =
-      Number(subscription.durationDays) || planDoc?.durationDays || (subscription.plan === 1 ? 90 : 30);
+    const durationDays = Number(subscription.durationDays) || planDoc?.durationDays || 30;
+    const now = new Date();
 
-    if (targetApproveStatus === 'approve') {
-      // Expire older active subscriptions for this user
+    if (nextIsActive) {
       await Subscription.updateMany(
         { user: targetUid, status: 'active', _id: { $ne: subscription._id } },
         { status: 'expired' }
       );
 
-      // Start plan validity from approval time
-      const startDate = new Date();
-      const endDate = new Date(startDate.getTime() + durationDays * 24 * 60 * 60 * 1000);
+      // Keep existing unexpired endDate if valid; otherwise grant fresh validity window
+      const existingEnd = subscription.endDate ? new Date(subscription.endDate) : null;
+      const startDate = existingEnd && existingEnd > now && subscription.startDate ? subscription.startDate : now;
+      const endDate =
+        existingEnd && existingEnd > now
+          ? existingEnd
+          : new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000);
 
-      subscription.approveStatus = 'approve';
       subscription.status = 'active';
       subscription.paymentStatus = 'completed';
       subscription.startDate = startDate;
@@ -1377,19 +1408,12 @@ const activateSubscription = async (req, res) => {
           paymentStatus: 'completed',
         });
       }
-    } else if (targetApproveStatus === 'cancel') {
-      subscription.approveStatus = 'cancel';
-      subscription.status = 'cancelled';
-      subscription.paymentStatus = 'cancelled';
-      await subscription.save();
     } else {
-      subscription.approveStatus = 'pending';
-      subscription.status = 'pending';
+      subscription.status = 'cancelled';
       await subscription.save();
     }
 
     const uSummary = buildUserSummary(subscription.user, targetUid);
-    const now = new Date();
     const remainingDays =
       subscription.status === 'active'
         ? Math.max(0, Math.ceil((new Date(subscription.endDate) - now) / (1000 * 60 * 60 * 24)))
@@ -1397,12 +1421,9 @@ const activateSubscription = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      message:
-        targetApproveStatus === 'approve'
-          ? `Subscription for ${subscription.planName} approved and activated for ${durationDays} days`
-          : targetApproveStatus === 'cancel'
-          ? `Subscription for ${subscription.planName} has been cancelled`
-          : `Subscription for ${subscription.planName} set to pending`,
+      message: nextIsActive
+        ? `Subscription for ${subscription.planName} activated`
+        : `Subscription for ${subscription.planName} deactivated`,
       data: {
         _id: subscription._id,
         planId: subscription.plan,
@@ -1412,7 +1433,6 @@ const activateSubscription = async (req, res) => {
         paymentMethod: subscription.paymentMethod,
         paymentStatus: subscription.paymentStatus,
         status: subscription.status,
-        approveStatus: subscription.approveStatus,
         isActive: subscription.status === 'active',
         remainingDays,
         startDate: formatYMD(subscription.startDate),
@@ -1423,7 +1443,7 @@ const activateSubscription = async (req, res) => {
   } catch (error) {
     res.status(500).json({
       success: false,
-      message: 'Failed to update subscription approval status',
+      message: 'Failed to update subscription status',
       error: error.message,
     });
   }
@@ -1434,10 +1454,14 @@ const activateSubscription = async (req, res) => {
 // @access  Private / Super Admin
 const getAllSubscriptions = async (req, res) => {
   try {
-    const { approveStatus, status, userId } = req.query;
+    const { status, isActive, userId } = req.query;
     const filter = { _id: { $ne: 3 } };
-    if (approveStatus) filter.approveStatus = String(approveStatus).trim().toLowerCase();
-    if (status) filter.status = String(status).trim().toLowerCase();
+    if (status && status !== 'all') filter.status = String(status).trim().toLowerCase();
+    if (isActive !== undefined && isActive !== '' && isActive !== 'all') {
+      const norm = String(isActive).trim().toLowerCase();
+      if (['true', '1', 'active'].includes(norm)) filter.status = 'active';
+      else if (['false', '0', 'inactive'].includes(norm)) filter.status = { $ne: 'active' };
+    }
     if (userId && !isNaN(Number(userId))) filter.user = Number(userId);
 
     const { page: currentPage, limit: itemPerPage, skip } = getPaginationParams(req.query, 20);

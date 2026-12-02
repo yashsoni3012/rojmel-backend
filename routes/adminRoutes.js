@@ -11,6 +11,7 @@ const {
   getAllUsers,
   getUserById,
   updateUserById,
+  updateUserStatus,
   approveUserById,
   deleteUserById,
 } = require('../controllers/adminController');
@@ -34,7 +35,7 @@ router.post('/reset-password/:token', resetPasswordIpLimiter, resetPasswordLimit
 // Super Admin Logout
 router.post('/logout', requireSuperAdmin, adminLogout);
 
-// Super Admin Only: Get, Edit, Approve/Reject, Delete users / vendors (High Security)
+// Super Admin Only: Get, Edit, Toggle Status (Active/Inactive), Delete users / vendors (High Security)
 router.route('/all-users')
   .get(requireSuperAdmin, getAllUsers);
 
@@ -43,6 +44,10 @@ router.route('/all-users/:id')
   .patch(requireSuperAdmin, updateUserById)
   .put(requireSuperAdmin, updateUserById)
   .delete(requireSuperAdmin, deleteUserById);
+
+router.route('/all-users/:id/status')
+  .patch(requireSuperAdmin, updateUserStatus)
+  .put(requireSuperAdmin, updateUserStatus);
 
 router.route('/all-users/:id/approve')
   .patch(requireSuperAdmin, approveUserById)
@@ -58,6 +63,10 @@ router.route('/users/:id')
   .put(requireSuperAdmin, updateUserById)
   .delete(requireSuperAdmin, deleteUserById);
 
+router.route('/users/:id/status')
+  .patch(requireSuperAdmin, updateUserStatus)
+  .put(requireSuperAdmin, updateUserStatus);
+
 router.route('/users/:id/approve')
   .patch(requireSuperAdmin, approveUserById)
   .put(requireSuperAdmin, approveUserById);
@@ -71,6 +80,10 @@ router.route('/vendors/:id')
   .patch(requireSuperAdmin, updateUserById)
   .put(requireSuperAdmin, updateUserById)
   .delete(requireSuperAdmin, deleteUserById);
+
+router.route('/vendors/:id/status')
+  .patch(requireSuperAdmin, updateUserStatus)
+  .put(requireSuperAdmin, updateUserStatus);
 
 router.route('/vendors/:id/approve')
   .patch(requireSuperAdmin, approveUserById)

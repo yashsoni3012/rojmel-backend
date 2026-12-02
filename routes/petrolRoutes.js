@@ -8,7 +8,7 @@ const {
   deletePetrol,
   getPetrolStats,
 } = require('../controllers/petrolController');
-const { protect } = require('../middleware/authMiddleware');
+const { protect, requireActiveSubscription } = require('../middleware/authMiddleware');
 
 // Protect all petrol routes (Requires HttpOnly Cookie or Bearer token)
 router.use(protect);
@@ -19,13 +19,13 @@ router.get('/stats/summary', getPetrolStats);
 // /api/petrol
 router.route('/')
   .get(getPetrols)
-  .post(createPetrol);
+  .post(requireActiveSubscription, createPetrol);
 
 // /api/petrol/:id
 router.route('/:id')
   .get(getPetrolById)
-  .patch(updatePetrol)
-  .put(updatePetrol)
-  .delete(deletePetrol);
+  .patch(requireActiveSubscription, updatePetrol)
+  .put(requireActiveSubscription, updatePetrol)
+  .delete(requireActiveSubscription, deletePetrol);
 
 module.exports = router;

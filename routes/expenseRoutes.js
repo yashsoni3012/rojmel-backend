@@ -8,7 +8,7 @@ const {
   deleteExpense,
   getExpenseStats,
 } = require('../controllers/expenseController');
-const { protect } = require('../middleware/authMiddleware');
+const { protect, requireActiveSubscription } = require('../middleware/authMiddleware');
 
 // Protect all expense routes (Requires HttpOnly Cookie or Bearer token)
 router.use(protect);
@@ -19,14 +19,14 @@ router.get('/stats/summary', getExpenseStats);
 // /api/expenses
 router.route('/')
   .get(getExpenses)
-  .post(createExpense);
+  .post(requireActiveSubscription, createExpense);
 
 // /api/expenses/:id
 router.route('/:id')
   .get(getExpenseById)
-  .patch(updateExpense)
-  .put(updateExpense)
-  .delete(deleteExpense);
+  .patch(requireActiveSubscription, updateExpense)
+  .put(requireActiveSubscription, updateExpense)
+  .delete(requireActiveSubscription, deleteExpense);
 
 module.exports = router;
 

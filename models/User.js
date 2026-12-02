@@ -86,10 +86,9 @@ const userSchema = new mongoose.Schema(
       enum: ['pending', 'cancelled', 'completed'],
       default: 'completed',
     },
-    approveStatus: {
-      type: String,
-      enum: ['pending', 'approve', 'rejected'],
-      default: 'pending',
+    isActive: {
+      type: Boolean,
+      default: true,
       index: true,
     },
     resetPasswordToken: String,
@@ -107,7 +106,8 @@ const userSchema = new mongoose.Schema(
         if (ret.planId === undefined) ret.planId = 1;
         if (!ret.currentPlan) ret.currentPlan = 'Free Plan';
         if (!ret.paymentStatus) ret.paymentStatus = 'completed';
-        if (!ret.approveStatus) ret.approveStatus = 'pending';
+        ret.isActive = ret.isActive !== false;
+        delete ret.approveStatus;
         if (ret.createdAt) ret.createdAt = formatDate(ret.createdAt);
         if (ret.updatedAt) ret.updatedAt = formatDate(ret.updatedAt);
         return ret;
@@ -122,7 +122,8 @@ const userSchema = new mongoose.Schema(
         if (ret.planId === undefined) ret.planId = 1;
         if (!ret.currentPlan) ret.currentPlan = 'Free Plan';
         if (!ret.paymentStatus) ret.paymentStatus = 'completed';
-        if (!ret.approveStatus) ret.approveStatus = 'pending';
+        ret.isActive = ret.isActive !== false;
+        delete ret.approveStatus;
         if (ret.createdAt) ret.createdAt = formatDate(ret.createdAt);
         if (ret.updatedAt) ret.updatedAt = formatDate(ret.updatedAt);
         return ret;

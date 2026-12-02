@@ -8,7 +8,7 @@ const {
   deleteIncome,
   getIncomeStats,
 } = require('../controllers/incomeController');
-const { protect } = require('../middleware/authMiddleware');
+const { protect, requireActiveSubscription } = require('../middleware/authMiddleware');
 
 // Protect all income routes (Requires HttpOnly Cookie or Bearer token)
 router.use(protect);
@@ -19,14 +19,14 @@ router.get('/stats/summary', getIncomeStats);
 // /api/incomes
 router.route('/')
   .get(getIncomes)
-  .post(createIncome);
+  .post(requireActiveSubscription, createIncome);
 
 // /api/incomes/:id
 router.route('/:id')
   .get(getIncomeById)
-  .patch(updateIncome)
-  .put(updateIncome)
-  .delete(deleteIncome);
+  .patch(requireActiveSubscription, updateIncome)
+  .put(requireActiveSubscription, updateIncome)
+  .delete(requireActiveSubscription, deleteIncome);
 
 module.exports = router;
 

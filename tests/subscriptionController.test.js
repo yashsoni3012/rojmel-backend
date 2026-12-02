@@ -1,7 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Subscription = require('../models/Subscription');
-const { SubscriptionPlan } = require('../models/SubscriptionPlan');
+const { SubscriptionPlan, defaultPlans } = require('../models/SubscriptionPlan');
+const { requireActiveSubscription } = require('../middleware/authMiddleware');
 const { Counter } = require('../models/Counter');
 const User = require('../models/User');
 const {
@@ -499,6 +500,8 @@ test('purchaseSubscription blocks inactive or archived old plans and stores snap
       okRes
     );
     assert.equal(okRes.statusCode, 201);
+    assert.equal(okRes.body.data.isActive, true);
+    assert.equal(Object.prototype.hasOwnProperty.call(okRes.body.data, 'approveStatus'), false);
     assert.equal(createdSubPayload.plan, 2);
     assert.equal(createdSubPayload.planName, 'Pro Plan');
     assert.equal(createdSubPayload.duration, '6 Months');
@@ -510,5 +513,60 @@ test('purchaseSubscription blocks inactive or archived old plans and stores snap
     SubscriptionPlan.findById = originals.findById;
     User.findById = originals.userFindById;
     Subscription.create = originals.subCreate;
+  }
+});
+
+test('default Free Plan has 30 days validity', () => {
+  assert.equal(defaultPlans.length, 1);
+  assert.equal(defaultPlans[0].code, 'free');
+  assert.equal(defaultPlans[0].durationDays, 30);
+  assert.equal(defaultPlans[0].duration, '30 Days');
+});
+
+test('requireActiveSubscription blocks due/expired vendor with 403 SUBSCRIPTION_REQUIRED and allows active vendor', async () => {
+  const originals = {
+    findOne: Subscription.findOne,
+    updateMany: Subscription.updateMany,
+  };
+
+  Subscription.updateMany = async () => ({ modifiedCount: 0 });
+
+  try {
+    // 1) Expired / due vendor -> 403 SUBSCRIPTION_REQUIRED
+    Subscription.findOne = () => ({
+      select() {
+        return this;
+      },
+      lean: async () => null,
+    });
+
+    const expiredRes = createResponse();
+    let calledNext = false;
+    await requireActiveSubscription({ user: { _id: 10, role: 'admin' } }, expiredRes, () => {
+      calledNext = true;
+    });
+    assert.equal(calledNext, false);
+    assert.equal(expiredRes.statusCode, 403);
+    assert.equal(expiredRes.body.code, 'SUBSCRIPTION_REQUIRED');
+    assert.match(expiredRes.body.message, /purchase a plan first/i);
+
+    // 2) Active vendor -> calls next()
+    Subscription.findOne = () => ({
+      select() {
+        return this;
+      },
+      lean: async () => ({ _id: 88, endDate: new Date(Date.now() + 86400000) }),
+    });
+
+    const activeRes = createResponse();
+    let passed = false;
+    await requireActiveSubscription({ user: { _id: 10, role: 'admin' } }, activeRes, () => {
+      passed = true;
+    });
+    assert.equal(passed, true);
+    assert.equal(activeRes.statusCode, null);
+  } finally {
+    Subscription.findOne = originals.findOne;
+    Subscription.updateMany = originals.updateMany;
   }
 });

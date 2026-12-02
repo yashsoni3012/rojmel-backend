@@ -117,7 +117,7 @@ subscriptionPlanSchema.pre('save', async function () {
   }
 });
 
-// Single active Free Plan: 3 Months Free Validity (90 Days - ₹0)
+// Single active Free Plan: 30 Days Free Validity (₹0)
 // Additional plans can be added anytime by Super Admin via POST /api/subscription/plans
 const defaultPlans = [
   {
@@ -125,21 +125,23 @@ const defaultPlans = [
     name: 'Free Plan',
     code: 'free',
     price: 0,
-    duration: '3 Months',
-    durationDays: 90,
+    duration: '30 Days',
+    durationDays: 30,
     billingCycle: 'free',
-    badge: '3 Months Free',
+    badge: '30 Days Free',
     isPopular: false,
-    description: '3 months free access (90 days full access)',
+    description: '30 days free access',
     features: [
       'Date-wise filtered Excel download (Daily, Monthly & Yearly calculated reports)',
       'Daily, Monthly & Yearly financial report analytics & calculated summaries',
       'Daily Income, Expense, Petrol & Savings tracking with auto net balance',
       'Category-wise expense breakdown & statistical analytics',
       'Local offline storage & secure cloud sync',
-      'Full access for 3 months (90 days)',
+      'Full access for 30 days',
     ],
     isActive: true,
+    isArchived: false,
+    version: 1,
   },
 ];
 
@@ -168,15 +170,15 @@ subscriptionPlanSchema.statics.seedDefaultPlans = async function (force = false)
     await this.insertMany(defaultPlans);
     if (isDbConnected) {
       await Counter.findByIdAndUpdate(
-        'migration_single_free_3months_v1',
+        'migration_single_free_30days_v1',
         { $set: { seq: 1 } },
         { upsert: true }
       );
     }
-    console.log('Seeded default Free Plan (3 Months / 90 Days)');
+    console.log('Seeded default Free Plan (30 Days)');
   } else if (isDbConnected) {
-    // One-time migration: remove legacy seeded paid plans (2, 3, 4) and update Plan #1 to 3 Months Free
-    const migrated = await Counter.findById('migration_single_free_3months_v1').lean();
+    // One-time migration: update legacy non-archived Plan #1 Free Plan to 30 Days validity
+    const migrated = await Counter.findById('migration_single_free_30days_v1').lean();
     if (!migrated) {
       await this.deleteMany({
         _id: { $in: [2, 3, 4] },
@@ -184,8 +186,8 @@ subscriptionPlanSchema.statics.seedDefaultPlans = async function (force = false)
       });
 
       const freeSeed = defaultPlans[0];
-      await this.findByIdAndUpdate(
-        1,
+      await this.updateOne(
+        { _id: 1, code: 'free', isArchived: { $ne: true } },
         {
           $set: {
             name: freeSeed.name,
@@ -202,16 +204,15 @@ subscriptionPlanSchema.statics.seedDefaultPlans = async function (force = false)
             isArchived: false,
           },
           $unset: { amount: '' },
-        },
-        { upsert: true }
+        }
       );
 
       await Counter.findByIdAndUpdate(
-        'migration_single_free_3months_v1',
+        'migration_single_free_30days_v1',
         { $set: { seq: 1 } },
         { upsert: true }
       );
-      console.log('Migrated subscription plans to single 3-month Free Plan');
+      console.log('Migrated Free Plan to 30 Days validity');
     }
   }
 

@@ -77,7 +77,7 @@ const sendTokenResponse = (user, statusCode, res, message, extraData = {}) => {
       planId: user.planId !== undefined ? user.planId : (extraData.subscription ? extraData.subscription.planId : 1),
       currentPlan: user.currentPlan || (extraData.subscription ? extraData.subscription.planName : 'Free Plan'),
       paymentStatus: user.paymentStatus || 'completed',
-      approveStatus: user.approveStatus || 'pending',
+      isActive: user.isActive !== false,
       profileImage: user.profileImage || null,
       createdAt: formatDate(user.createdAt),
       updatedAt: formatDate(user.updatedAt),
@@ -335,7 +335,7 @@ const registerUser = async (req, res) => {
       });
     }
 
-    // Create user with plan & paymentStatus info (only when paymentStatus === 'completed')
+    // Create user with isActive=true & 30-day Free Plan info
     const user = await User.create({
       ownerName: effectiveOwnerName,
       name: effectiveOwnerName,
@@ -350,12 +350,12 @@ const registerUser = async (req, res) => {
       planId: targetPlan._id,
       currentPlan: targetPlan.name,
       paymentStatus: 'completed',
-      approveStatus: 'pending',
+      isActive: true,
     });
 
     await setCachedEmailExists(effectiveEmail, true, 300);
 
-    const durationDays = Number(targetPlan.durationDays) || (isFreePlan ? 90 : 30);
+    const durationDays = Number(targetPlan.durationDays) || 30;
     const startDate = now;
     const endDate = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000);
 
@@ -410,13 +410,12 @@ const registerUser = async (req, res) => {
       paymentMethod: pMethod,
       paymentStatus: pStatus,
       status,
-      approveStatus: 'approve',
       startDate,
       endDate,
       notes: notes && typeof notes === 'string'
         ? notes.trim()
         : (isFreePlan
-            ? `Automatic ${targetPlan.duration || '3 Months'} Free Plan activated on user registration`
+            ? `Automatic ${targetPlan.duration || '30 Days'} Free Plan activated on user registration`
             : `Subscription for ${targetPlan.name} plan on user registration`),
     });
 
@@ -499,10 +498,11 @@ const loginUser = async (req, res) => {
       });
     }
 
-    if (user.approveStatus === 'rejected') {
+    if (user.isActive === false) {
       return res.status(403).json({
         success: false,
-        message: 'Your account has been rejected by Super Admin. Please contact support.',
+        code: 'ACCOUNT_INACTIVE',
+        message: 'Your account has been deactivated by Super Admin. Please contact support.',
       });
     }
 
@@ -954,8 +954,8 @@ const getProfile = async (req, res) => {
           billingCycle: snap.billingCycle,
           features: snap.features,
           status: activeSub.status,
-          approveStatus: activeSub.approveStatus || 'approve',
           isActive: true,
+          isExpired: false,
           paymentStatus: 'completed',
           paymentMethod: activeSub.paymentMethod,
           startDate: formatYMD(activeSub.startDate),
@@ -983,8 +983,8 @@ const getProfile = async (req, res) => {
             billingCycle: snap.billingCycle,
             features: snap.features,
             status: 'expired',
-            approveStatus: latestSub.approveStatus || 'approve',
             isActive: false,
+            isExpired: true,
             paymentStatus: 'pending',
             paymentMethod: latestSub.paymentMethod,
             startDate: formatYMD(latestSub.startDate),
@@ -1014,9 +1014,9 @@ const getProfile = async (req, res) => {
         profileImage: user.profileImage || null,
         role: user.role,
         planId: user.planId !== undefined ? user.planId : 1,
-        currentPlan: user.currentPlan || 'Free Trial',
+        currentPlan: user.currentPlan || 'Free Plan',
         paymentStatus: user.paymentStatus || 'completed',
-        approveStatus: user.approveStatus || 'pending',
+        isActive: user.isActive !== false,
         subscription: subscriptionData,
         createdAt: formatDate(user.createdAt),
         updatedAt: formatDate(user.updatedAt),
@@ -1111,7 +1111,7 @@ const updateProfile = async (req, res) => {
         address: user.address,
         profileImage: user.profileImage || null,
         role: user.role,
-        approveStatus: user.approveStatus || 'pending',
+        isActive: user.isActive !== false,
         createdAt: formatDate(user.createdAt),
         updatedAt: formatDate(user.updatedAt),
       },
