@@ -7,10 +7,10 @@ const {
   updateCategory,
   deleteCategory,
 } = require('../controllers/categoryController');
-const { protect, requireActiveSubscription } = require('../middleware/authMiddleware');
+const { protectCategoryRoute, requireActiveSubscription } = require('../middleware/authMiddleware');
 
-// Protect all category routes (Requires HttpOnly Cookie or Bearer token)
-router.use(protect);
+// Allow both authenticated Super Admin (adminToken) and Vendor (token)
+router.use(protectCategoryRoute);
 
 // /api/categories
 router.route('/')

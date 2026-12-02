@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { SubscriptionPlan } = require('../models/SubscriptionPlan');
 
 /**
  * Safely encodes unencoded special characters (such as '@' in passwords)
@@ -54,6 +55,7 @@ const connectDB = async () => {
     const mongoUri = sanitizeMongoUri(rawUri);
     const conn = await mongoose.connect(mongoUri);
     console.log(`MongoDB Connected: ${conn.connection.host}`);
+    await SubscriptionPlan.seedDefaultPlans();
   } catch (error) {
     console.error(`Error: ${error.message}`);
     process.exit(1);

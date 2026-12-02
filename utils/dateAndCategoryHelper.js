@@ -4,7 +4,7 @@ const { formatDate, formatDatesRecursively, parseDate } = require('./dateHelper'
 /**
  * Resolves category whether frontend sends numeric ID, string ID, name, or object
  */
-const resolveCategory = async (catInput, defaultType = 'income', userId = null) => {
+const resolveCategory = async (catInput, defaultType = 'income', userId = null, options = {}) => {
   if (catInput === undefined || catInput === null || catInput === '') return null;
 
   // If object like { _id: 1 } or { id: 1 } or { name: 'Food' }
@@ -21,7 +21,14 @@ const resolveCategory = async (catInput, defaultType = 'income', userId = null) 
       ? { _id: numId, $or: [{ userId }, { isDefault: true }, { userId: null }] }
       : { _id: numId, $or: [{ isDefault: true }, { userId: null }] };
     const existing = await Category.findOne(idQuery);
-    if (existing) return existing._id;
+    if (existing) {
+      if (options.requireActive && existing.isActive === false) {
+        const err = new Error(`Category '${existing.name}' is currently inactive`);
+        err.statusCode = 400;
+        throw err;
+      }
+      return existing._id;
+    }
   }
 
   // Try as category name
@@ -36,10 +43,24 @@ const resolveCategory = async (catInput, defaultType = 'income', userId = null) 
       : { $or: [{ isDefault: true }, { userId: null }] };
 
     let existing = await Category.findOne({ name: regex, type: defaultType, ...userScope });
-    if (existing) return existing._id;
+    if (existing) {
+      if (options.requireActive && existing.isActive === false) {
+        const err = new Error(`Category '${existing.name}' is currently inactive`);
+        err.statusCode = 400;
+        throw err;
+      }
+      return existing._id;
+    }
 
     existing = await Category.findOne({ name: regex, ...userScope });
-    if (existing) return existing._id;
+    if (existing) {
+      if (options.requireActive && existing.isActive === false) {
+        const err = new Error(`Category '${existing.name}' is currently inactive`);
+        err.statusCode = 400;
+        throw err;
+      }
+      return existing._id;
+    }
 
     // Auto-create category scoped to this user if it doesn't exist yet
     const newCat = await Category.create({

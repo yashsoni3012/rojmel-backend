@@ -47,7 +47,7 @@ async function runTests() {
       password: testPassword,
       role: 'admin',
       planId: 1,
-      currentPlan: 'Free Trial',
+      currentPlan: 'Free Plan',
     });
     createdUserId = testUser._id;
 

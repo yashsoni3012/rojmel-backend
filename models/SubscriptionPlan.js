@@ -1,5 +1,8 @@
 const mongoose = require('mongoose');
 const { Counter } = require('./Counter');
+const Subscription = require('./Subscription');
+
+const FREE_PLAN_DURATION_DAYS = 30;
 
 const subscriptionPlanSchema = new mongoose.Schema(
   {
@@ -125,10 +128,10 @@ const defaultPlans = [
     name: 'Free Plan',
     code: 'free',
     price: 0,
-    duration: '30 Days',
-    durationDays: 30,
+    duration: `${FREE_PLAN_DURATION_DAYS} Days`,
+    durationDays: FREE_PLAN_DURATION_DAYS,
     billingCycle: 'free',
-    badge: '30 Days Free',
+    badge: `${FREE_PLAN_DURATION_DAYS} Days Free`,
     isPopular: false,
     description: '30 days free access',
     features: [
@@ -218,6 +221,87 @@ subscriptionPlanSchema.statics.seedDefaultPlans = async function (force = false)
 
   // Ensure code index allows archived historical plans while keeping active plan codes unique
   if (isDbConnected) {
+    let activeFreePlan = await this.findOne({
+      code: 'free',
+      isArchived: { $ne: true },
+    })
+      .select('_id price duration durationDays billingCycle isActive')
+      .lean();
+    if (!activeFreePlan) {
+      activeFreePlan = await this.findOne({
+        _id: 1,
+        isArchived: { $ne: true },
+      })
+        .select('_id price duration durationDays billingCycle isActive')
+        .lean();
+    }
+    if (!activeFreePlan) {
+      const freePlanId = count === 0 ? 1 : await this.getNextPlanId();
+      await this.create({ ...defaultPlans[0], _id: freePlanId });
+    } else if (
+      Number(activeFreePlan.price) !== 0 ||
+      activeFreePlan.duration !== `${FREE_PLAN_DURATION_DAYS} Days` ||
+      Number(activeFreePlan.durationDays) !== FREE_PLAN_DURATION_DAYS ||
+      activeFreePlan.billingCycle !== 'free' ||
+      activeFreePlan.isActive !== true
+    ) {
+      await this.updateOne(
+        { _id: activeFreePlan._id },
+        {
+          $set: {
+            name: defaultPlans[0].name,
+            code: defaultPlans[0].code,
+            price: 0,
+            duration: `${FREE_PLAN_DURATION_DAYS} Days`,
+            durationDays: FREE_PLAN_DURATION_DAYS,
+            billingCycle: 'free',
+            isArchived: false,
+            isActive: true,
+          },
+        }
+      );
+    }
+
+    const freeSubscriptionsMigrated = await Counter.findById(
+      'migration_free_subscriptions_30days_v1'
+    ).lean();
+    if (!freeSubscriptionsMigrated) {
+      const freeSubscriptions = await Subscription.find({
+        $or: [{ plan: 1 }, { planCode: 'free' }],
+        startDate: { $type: 'date' },
+      })
+        .select('_id startDate status')
+        .lean();
+      const now = new Date();
+      const operations = freeSubscriptions.map((subscription) => {
+        const startDate = new Date(subscription.startDate);
+        const endDate = new Date(
+          startDate.getTime() + FREE_PLAN_DURATION_DAYS * 24 * 60 * 60 * 1000
+        );
+        const update = {
+          duration: `${FREE_PLAN_DURATION_DAYS} Days`,
+          durationDays: FREE_PLAN_DURATION_DAYS,
+          endDate,
+        };
+        if (subscription.status === 'active' && endDate < now) {
+          update.status = 'expired';
+          update.paymentStatus = 'pending';
+        }
+        return {
+          updateOne: {
+            filter: { _id: subscription._id },
+            update: { $set: update },
+          },
+        };
+      });
+      if (operations.length) await Subscription.bulkWrite(operations);
+      await Counter.findByIdAndUpdate(
+        'migration_free_subscriptions_30days_v1',
+        { $set: { seq: 1 } },
+        { upsert: true }
+      );
+    }
+
     const idxMigrated = await Counter.findById('migration_plan_versioning_indexes_v1').lean();
     if (!idxMigrated) {
       try {
@@ -250,4 +334,5 @@ const SubscriptionPlan = mongoose.model('SubscriptionPlan', subscriptionPlanSche
 module.exports = {
   SubscriptionPlan,
   defaultPlans,
+  FREE_PLAN_DURATION_DAYS,
 };

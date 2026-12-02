@@ -76,7 +76,7 @@ const generateToken = require('../utils/generateToken');
     const allJson = await allRes.json();
     assert(allRes.status === 200 && (allJson.data || []).some((s) => s._id === subId1), `Super Admin GET /api/subscription/all?approveStatus=pending lists sub ${subId1}`);
 
-    // 5. Super Admin approves -> active for 365 days
+    // 5. Super Admin approves -> active for 30 days
     const appRes = await fetch(`${base}/api/subscription/approve/${subId1}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${superToken}` },
@@ -84,8 +84,8 @@ const generateToken = require('../utils/generateToken');
     });
     const appJson = await appRes.json();
     assert(
-      appRes.status === 200 && appJson.data?.approveStatus === 'approve' && appJson.data?.status === 'active' && appJson.data?.isActive === true && appJson.data?.remainingDays === 365,
-      `Super Admin approve -> approveStatus=approve, status=active, isActive=true, remainingDays=365`
+      appRes.status === 200 && appJson.data?.approveStatus === 'approve' && appJson.data?.status === 'active' && appJson.data?.isActive === true && appJson.data?.remainingDays === 30,
+      `Super Admin approve -> approveStatus=approve, status=active, isActive=true, remainingDays=30`
     );
 
     // 6. Second purchase + Super Admin cancel

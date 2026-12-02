@@ -17,11 +17,6 @@ const categorySchema = new mongoose.Schema(
       enum: ['income', 'expense', 'savings', 'saving', 'invest', 'investment'],
       default: 'income',
     },
-    description: {
-      type: String,
-      trim: true,
-      default: '',
-    },
     isActive: {
       type: Boolean,
       default: true,
@@ -43,6 +38,7 @@ const categorySchema = new mongoose.Schema(
     _id: false,
     toJSON: {
       transform: (doc, ret) => {
+        delete ret.description;
         if (ret.createdAt) ret.createdAt = formatDate(ret.createdAt);
         if (ret.updatedAt) ret.updatedAt = formatDate(ret.updatedAt);
         return ret;
@@ -50,6 +46,7 @@ const categorySchema = new mongoose.Schema(
     },
     toObject: {
       transform: (doc, ret) => {
+        delete ret.description;
         if (ret.createdAt) ret.createdAt = formatDate(ret.createdAt);
         if (ret.updatedAt) ret.updatedAt = formatDate(ret.updatedAt);
         return ret;

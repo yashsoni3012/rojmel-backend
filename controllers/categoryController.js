@@ -2,6 +2,12 @@ const Category = require('../models/Category');
 const { getPaginationParams, formatPagination } = require('../utils/paginationHelper');
 const { getAuthUserId } = require('../utils/authHelper');
 
+const parseBooleanFlag = (value) => {
+  if (value === true || value === 'true' || value === 1 || value === '1') return true;
+  if (value === false || value === 'false' || value === 0 || value === '0') return false;
+  return undefined;
+};
+
 // @desc    Get all categories with pagination & filters
 // @route   GET /api/categories
 // @access  Public / Protected
@@ -20,9 +26,20 @@ const getCategories = async (req, res) => {
 
     const filter = {};
     const authUserId = getAuthUserId(req);
+    const isSuperAdmin = Boolean(
+      req.isSuperAdmin || String(req.user?.role || '').toLowerCase().trim() === 'super_admin'
+    );
 
-    // Every vendor (including super_admin on vendor ledger routes) sees only default categories + their own custom categories
-    filter.$or = [{ userId: authUserId }, { isDefault: true }, { userId: null }];
+    if (!isSuperAdmin) {
+      // Every vendor sees only active default categories + their own active custom categories
+      filter.$or = [{ userId: authUserId }, { isDefault: true }, { userId: null }];
+      filter.isActive = true;
+    } else if (isActive !== undefined && isActive !== 'all') {
+      const parsedActive = parseBooleanFlag(isActive);
+      if (parsedActive !== undefined) {
+        filter.isActive = parsedActive;
+      }
+    }
 
     if (type) {
       const lowerType = type.toLowerCase().trim();
@@ -31,10 +48,6 @@ const getCategories = async (req, res) => {
       } else {
         filter.type = lowerType;
       }
-    }
-
-    if (isActive !== undefined) {
-      filter.isActive = isActive === 'true' || isActive === true;
     }
 
     if (search) {
@@ -49,6 +62,7 @@ const getCategories = async (req, res) => {
     // Last posted data first (descending order)
     const [categories, totalItems] = await Promise.all([
       Category.find(filter)
+        .select('-description -isDefault -userId')
         .sort({ [sortField]: sortOrder, _id: sortOrder })
         .skip(skip)
         .limit(itemPerPage),
@@ -85,12 +99,18 @@ const getCategoryById = async (req, res) => {
     }
 
     const authUserId = getAuthUserId(req);
-    const query = {
-      _id: categoryId,
-      $or: [{ userId: authUserId }, { isDefault: true }, { userId: null }],
-    };
+    const isSuperAdmin = Boolean(
+      req.isSuperAdmin || String(req.user?.role || '').toLowerCase().trim() === 'super_admin'
+    );
+    const query = isSuperAdmin
+      ? { _id: categoryId }
+      : {
+          _id: categoryId,
+          isActive: true,
+          $or: [{ userId: authUserId }, { isDefault: true }, { userId: null }],
+        };
 
-    const category = await Category.findOne(query);
+    const category = await Category.findOne(query).select('-description -isDefault -userId');
 
     if (!category) {
       return res.status(404).json({
@@ -118,7 +138,10 @@ const getCategoryById = async (req, res) => {
 const createCategory = async (req, res) => {
   try {
     const authUserId = getAuthUserId(req);
-    const { name, type, description, isActive } = req.body || {};
+    const isSuperAdmin = Boolean(
+      req.isSuperAdmin || String(req.user?.role || '').toLowerCase().trim() === 'super_admin'
+    );
+    const { name, type, isActive } = req.body || {};
 
     if (!name || !name.trim()) {
       return res.status(400).json({
@@ -136,15 +159,17 @@ const createCategory = async (req, res) => {
           message: 'Invalid category type. Type must be either "income" or "expense" or "savings"',
         });
       }
-      categoryType = normalizedType;
+      categoryType = normalizedType === 'saving' ? 'savings' : normalizedType;
     }
 
-    // Check if category name already exists for this type for this user or as default
-    const dupQuery = {
-      name: name.trim(),
-      type: categoryType,
-      $or: [{ userId: authUserId }, { isDefault: true }, { userId: null }],
-    };
+    // Check if category name already exists for this type
+    const dupQuery = isSuperAdmin
+      ? { name: name.trim(), type: categoryType, $or: [{ isDefault: true }, { userId: null }] }
+      : {
+          name: name.trim(),
+          type: categoryType,
+          $or: [{ userId: authUserId }, { isDefault: true }, { userId: null }],
+        };
 
     const existingCategory = await Category.findOne(dupQuery);
 
@@ -157,15 +182,15 @@ const createCategory = async (req, res) => {
 
     let parsedIsActive = true;
     if (isActive !== undefined) {
-      parsedIsActive = isActive === true || isActive === 'true';
+      const flag = parseBooleanFlag(isActive);
+      if (flag !== undefined) parsedIsActive = flag;
     }
 
     const category = await Category.create({
-      userId: authUserId,
-      isDefault: false,
+      userId: isSuperAdmin ? null : authUserId,
+      isDefault: isSuperAdmin,
       name: name.trim(),
       type: categoryType,
-      description: description || '',
       isActive: parsedIsActive,
     });
 
@@ -196,10 +221,13 @@ const updateCategory = async (req, res) => {
       });
     }
 
-    const { name, type, description, isActive } = req.body || {};
+    const { name, type, isActive } = req.body || {};
 
     const authUserId = getAuthUserId(req);
-    const findQuery = { _id: categoryId, userId: authUserId };
+    const isSuperAdmin = Boolean(
+      req.isSuperAdmin || String(req.user?.role || '').toLowerCase().trim() === 'super_admin'
+    );
+    const findQuery = isSuperAdmin ? { _id: categoryId } : { _id: categoryId, userId: authUserId };
 
     const category = await Category.findOne(findQuery);
 
@@ -219,19 +247,26 @@ const updateCategory = async (req, res) => {
           message: 'Invalid category type. Type must be either "income" or "expense" or "savings"',
         });
       }
-      categoryType = normalizedType;
+      categoryType = normalizedType === 'saving' ? 'savings' : normalizedType;
     }
 
     // If updating name/type, ensure no collision
     if (name || type) {
       const targetName = name ? name.trim() : category.name;
 
-      const dupQuery = {
-        _id: { $ne: categoryId },
-        name: targetName,
-        type: categoryType,
-        $or: [{ userId: authUserId }, { isDefault: true }, { userId: null }],
-      };
+      const dupQuery = isSuperAdmin
+        ? {
+            _id: { $ne: categoryId },
+            name: targetName,
+            type: categoryType,
+            userId: category.userId ?? null,
+          }
+        : {
+            _id: { $ne: categoryId },
+            name: targetName,
+            type: categoryType,
+            $or: [{ userId: authUserId }, { isDefault: true }, { userId: null }],
+          };
 
       const duplicate = await Category.findOne(dupQuery);
 
@@ -246,9 +281,11 @@ const updateCategory = async (req, res) => {
       category.type = categoryType;
     }
 
-    if (description !== undefined) category.description = description;
     if (isActive !== undefined) {
-      category.isActive = isActive === true || isActive === 'true';
+      const flag = parseBooleanFlag(isActive);
+      if (flag !== undefined) {
+        category.isActive = flag;
+      }
     }
 
     const updatedCategory = await category.save();
@@ -281,7 +318,10 @@ const deleteCategory = async (req, res) => {
     }
 
     const authUserId = getAuthUserId(req);
-    const deleteQuery = { _id: categoryId, userId: authUserId };
+    const isSuperAdmin = Boolean(
+      req.isSuperAdmin || String(req.user?.role || '').toLowerCase().trim() === 'super_admin'
+    );
+    const deleteQuery = isSuperAdmin ? { _id: categoryId } : { _id: categoryId, userId: authUserId };
 
     const category = await Category.findOneAndDelete(deleteQuery);
 

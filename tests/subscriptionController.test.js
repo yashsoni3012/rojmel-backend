@@ -12,6 +12,7 @@ const {
   deletePlan,
   purchaseSubscription,
   getAllSubscriptions,
+  getMySubscription,
 } = require('../controllers/subscriptionController');
 
 const createResponse = () => ({
@@ -29,6 +30,7 @@ const createResponse = () => ({
 
 test('getAllSubscriptions excludes the specified subscription and subscriptions without users', async () => {
   const originalAggregate = Subscription.aggregate;
+  const originalUpdateMany = Subscription.updateMany;
   const user = new User({
     _id: 23,
     ownerName: 'Narendra Ranpura',
@@ -36,14 +38,14 @@ test('getAllSubscriptions excludes the specified subscription and subscriptions 
     username: 'Narendra Ranpura',
     profileImage: 'https://cdn.example.com/profile.png',
     planId: 1,
-    currentPlan: 'Free Trial',
+    currentPlan: 'Free Plan',
     paymentStatus: 'completed',
     approveStatus: 'pending',
   });
   const subscription = {
     _id: 26,
     plan: 1,
-    planName: 'Free Trial',
+    planName: 'Free Plan',
     price: 0,
     amount: 0,
     paymentMethod: 'free',
@@ -51,11 +53,12 @@ test('getAllSubscriptions excludes the specified subscription and subscriptions 
     status: 'active',
     approveStatus: 'approve',
     startDate: new Date('2026-11-27T00:00:00.000Z'),
-    endDate: new Date('2027-11-27T00:00:00.000Z'),
+    endDate: new Date('2026-12-27T00:00:00.000Z'),
     user,
   };
   const orphanSubscription = { ...subscription, _id: 20, user: null };
   const excludedSubscription = { ...subscription, _id: 3 };
+  Subscription.updateMany = async () => ({ modifiedCount: 0 });
   Subscription.aggregate = async (pipeline) => {
     assert.ok(pipeline.some((stage) => stage.$unwind === '$user'));
     const match = pipeline.find((stage) => stage.$match).$match;
@@ -90,6 +93,73 @@ test('getAllSubscriptions excludes the specified subscription and subscriptions 
     assert.equal(Object.prototype.hasOwnProperty.call(serialized.data[0], 'amount'), false);
   } finally {
     Subscription.aggregate = originalAggregate;
+    Subscription.updateMany = originalUpdateMany;
+  }
+});
+
+test('getMySubscription omits plan features from the response', async () => {
+  const originals = {
+    userFindById: User.findById,
+    subscriptionFindOne: Subscription.findOne,
+  };
+  const startDate = new Date('2026-11-27T00:00:00.000Z');
+  const endDate = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000);
+  const activeSubscription = {
+    _id: 26,
+    user: { _id: 23, ownerName: 'Narendra Ranpura' },
+    plan: {
+      _id: 1,
+      name: 'Free Plan',
+      isActive: true,
+      isArchived: false,
+      features: ['Daily reports', 'Cloud sync'],
+    },
+    planName: 'Free Plan',
+    planCode: 'free',
+    durationDays: 30,
+    features: ['Daily reports', 'Cloud sync'],
+    price: 0,
+    paymentMethod: 'free',
+    paymentStatus: 'completed',
+    status: 'active',
+    startDate,
+    endDate,
+    toJSON() {
+      return {
+        price: this.price,
+        amount: this.price,
+        paymentMethod: this.paymentMethod,
+        paymentStatus: this.paymentStatus,
+        startDate: this.startDate,
+        endDate: this.endDate,
+      };
+    },
+  };
+  User.findById = () => ({
+    select() {
+      return this;
+    },
+    lean: async () => ({ _id: 23, ownerName: 'Narendra Ranpura' }),
+  });
+  Subscription.findOne = () => ({
+    sort() {
+      return this;
+    },
+    populate(path) {
+      return path === 'plan' ? activeSubscription : this;
+    },
+  });
+
+  try {
+    const response = createResponse();
+    await getMySubscription({ user: { _id: 23 } }, response);
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(Object.prototype.hasOwnProperty.call(response.body.data, 'features'), false);
+    assert.equal(response.body.data.planName, 'Free Plan');
+  } finally {
+    User.findById = originals.userFindById;
+    Subscription.findOne = originals.subscriptionFindOne;
   }
 });
 
@@ -190,7 +260,7 @@ test('createPlan allocates an ID and accepts multipart values', async () => {
         code: 'annual',
         price: '499',
         duration: '1 Year',
-        durationDays: '365',
+        durationDays: '180',
         isActive: 'false',
         features: 'Cloud sync,Reports',
       },
@@ -309,6 +379,44 @@ test('deletePlan preserves the last remaining plan', async () => {
       deleted = true;
     },
   });
+
+  test('updatePlan cannot change the system Free Plan validity', async () => {
+    const originalFindById = SubscriptionPlan.findById;
+    const freePlan = {
+      _id: 1,
+      code: 'free',
+      name: 'Free Plan',
+      price: 0,
+      duration: '30 Days',
+      durationDays: 30,
+      isActive: true,
+    };
+    SubscriptionPlan.findById = async () => freePlan;
+
+    try {
+      const response = createResponse();
+      await updatePlan({ params: { id: '1' }, body: { durationDays: '90' } }, response);
+
+      assert.equal(response.statusCode, 400);
+      assert.equal(freePlan.durationDays, 30);
+    } finally {
+      SubscriptionPlan.findById = originalFindById;
+    }
+  });
+
+  test('deletePlan cannot remove the system Free Plan', async () => {
+    const originalFindById = SubscriptionPlan.findById;
+    SubscriptionPlan.findById = async () => ({ _id: 1, code: 'free' });
+
+    try {
+      const response = createResponse();
+      await deletePlan({ params: { id: '1' } }, response);
+
+      assert.equal(response.statusCode, 409);
+    } finally {
+      SubscriptionPlan.findById = originalFindById;
+    }
+  });
   SubscriptionPlan.countDocuments = async () => 1;
   Subscription.exists = async () => null;
 
@@ -337,15 +445,15 @@ test('updatePlan archives old plan and creates new active plan when active subsc
   let newPlanDoc = null;
 
   const oldPlan = {
-    _id: 1,
-    name: 'Free Plan',
-    code: 'free',
-    price: 0,
-    duration: '3 Months',
-    durationDays: 90,
-    billingCycle: 'free',
-    badge: '3 Months Free',
-    description: 'Original 3 months free access',
+    _id: 5,
+    name: 'Pro',
+    code: 'pro',
+    price: 69,
+    duration: '1 Month',
+    durationDays: 30,
+    billingCycle: 'monthly',
+    badge: 'Popular',
+    description: 'Original monthly plan',
     features: [...oldFeatures],
     isPopular: false,
     isActive: true,
@@ -359,7 +467,7 @@ test('updatePlan archives old plan and creates new active plan when active subsc
 
   SubscriptionPlan.findById = async () => oldPlan;
   Subscription.countDocuments = async () => 3;
-  SubscriptionPlan.getNextPlanId = async () => 2;
+  SubscriptionPlan.getNextPlanId = async () => 6;
   SubscriptionPlan.prototype.save = async function () {
     newPlanDoc = this;
     return this;
@@ -369,7 +477,7 @@ test('updatePlan archives old plan and creates new active plan when active subsc
     const response = createResponse();
     await updatePlan(
       {
-        params: { id: '1' },
+        params: { id: '5' },
         body: {
           name: 'Starter Plus',
           code: 'starter-plus',
@@ -389,23 +497,23 @@ test('updatePlan archives old plan and creates new active plan when active subsc
     assert.equal(oldPlanSaved, true);
 
     // Old plan preserves original terms for active vendors and becomes unavailable immediately
-    assert.equal(oldPlan.name, 'Free Plan');
-    assert.equal(oldPlan.price, 0);
-    assert.equal(oldPlan.durationDays, 90);
+    assert.equal(oldPlan.name, 'Pro');
+    assert.equal(oldPlan.price, 69);
+    assert.equal(oldPlan.durationDays, 30);
     assert.deepEqual(oldPlan.features, oldFeatures);
     assert.equal(oldPlan.isActive, false);
     assert.equal(oldPlan.isArchived, true);
-    assert.equal(oldPlan.replacedByPlanId, 2);
+    assert.equal(oldPlan.replacedByPlanId, 6);
 
     // New active plan created with edited details
-    assert.equal(newPlanDoc._id, 2);
+    assert.equal(newPlanDoc._id, 6);
     assert.equal(newPlanDoc.name, 'Starter Plus');
     assert.equal(newPlanDoc.price, 199);
     assert.equal(newPlanDoc.durationDays, 180);
     assert.deepEqual(newPlanDoc.features, ['Updated feature A', 'Updated feature B']);
     assert.equal(newPlanDoc.isActive, true);
     assert.equal(newPlanDoc.isArchived, false);
-    assert.equal(newPlanDoc.previousPlanId, 1);
+    assert.equal(newPlanDoc.previousPlanId, 5);
     assert.equal(newPlanDoc.version, 2);
   } finally {
     SubscriptionPlan.findById = originals.findById;

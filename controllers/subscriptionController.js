@@ -1,11 +1,15 @@
 const mongoose = require('mongoose');
-const { SubscriptionPlan, defaultPlans } = require('../models/SubscriptionPlan');
+const {
+  SubscriptionPlan,
+  FREE_PLAN_DURATION_DAYS,
+} = require('../models/SubscriptionPlan');
 const Subscription = require('../models/Subscription');
 const { Coupon } = require('../models/Coupon');
 const User = require('../models/User');
 const { getPaginationParams, formatPagination } = require('../utils/paginationHelper');
 const jwt = require('jsonwebtoken');
 const { extractToken, extractAdminToken, isTokenBlacklisted } = require('../middleware/authMiddleware');
+const getSubscriptionExpiryFlags = require('../utils/subscriptionExpiry');
 
 const formatYMD = (date) => {
   if (!date) return null;
@@ -332,7 +336,7 @@ const getPlans = async (req, res) => {
     const includeInactive =
       isSuperAdmin || String(req.query?.includeInactive || '').toLowerCase() === 'true';
 
-    // Check if logged in vendor user has already used the Free Trial
+    // Check if logged in vendor user has already received the Free Plan.
     let hasUsedFreeTrial;
     if (!isSuperAdmin) {
       hasUsedFreeTrial = false;
@@ -423,6 +427,12 @@ const createPlan = async (req, res) => {
     }
 
     const normalizedCode = body.code !== undefined ? String(body.code).trim() : '';
+    if (normalizedCode.toLowerCase() === 'free') {
+      return res.status(400).json({
+        success: false,
+        message: 'The Free Plan is system-managed and cannot be created as a separate plan.',
+      });
+    }
     if (
       normalizedCode &&
       (mongoose.connection.readyState === 1 || isModelMethodStubbed(SubscriptionPlan, 'exists'))
@@ -518,6 +528,28 @@ const updatePlan = async (req, res) => {
     const nextIsPopular = parsePlanBoolean(body.isPopular, 'isPopular');
     const nextIsActive = parsePlanBoolean(body.isActive, 'isActive');
     const nextFeatures = parsePlanFeatures(body.features);
+    const isFreePlan = Number(plan._id) === 1 || String(plan.code).trim().toLowerCase() === 'free';
+    const nextCode = body.code !== undefined ? String(body.code).trim() : String(plan.code).trim();
+    const nextName = body.name !== undefined ? String(body.name).trim() : String(plan.name).trim();
+    const nextDuration = body.duration !== undefined ? String(body.duration).trim() : plan.duration;
+    const nextDurationDays = durationDays !== undefined ? durationDays : Number(plan.durationDays);
+    const nextPrice = nextPriceInput !== undefined
+      ? nextPriceInput
+      : Number(plan.price !== undefined ? plan.price : plan.amount) || 0;
+    if (
+      isFreePlan &&
+      (nextCode !== 'free' ||
+        nextName !== 'Free Plan' ||
+        nextDuration !== `${FREE_PLAN_DURATION_DAYS} Days` ||
+        nextDurationDays !== FREE_PLAN_DURATION_DAYS ||
+        nextPrice !== 0 ||
+        nextIsActive === false)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'The Free Plan must remain active, free, and valid for exactly 30 days.',
+      });
+    }
 
     const activeSubCount = await countActivePlanSubscriptions(planId);
 
@@ -689,6 +721,13 @@ const deletePlan = async (req, res) => {
       return res.status(404).json({
         success: false,
         message: 'Subscription plan not found',
+      });
+    }
+
+    if (Number(plan._id) === 1 || String(plan.code).trim().toLowerCase() === 'free') {
+      return res.status(409).json({
+        success: false,
+        message: 'The Free Plan is system-managed and cannot be deleted.',
       });
     }
 
@@ -882,8 +921,9 @@ const buildUserSummary = (userData, fallbackId) => {
  * Computes warning / overdue pop-up data for frontend modals
  */
 const computePlanWarning = (status, remainingDays, planName) => {
-  const isExpired = status === 'expired' || remainingDays === 0;
-  const isExpiringSoon = !isExpired && remainingDays <= 2;
+  const isExpired = status === 'expired' || (status === 'active' && remainingDays === 0);
+  const expiryFlags = getSubscriptionExpiryFlags(status, remainingDays);
+  const isExpiringSoon = !isExpired && status === 'active' && remainingDays <= 2;
   const isOverdue = isExpired;
   const showPopup = isExpired || isExpiringSoon;
 
@@ -904,6 +944,7 @@ const computePlanWarning = (status, remainingDays, planName) => {
   return {
     remainingDays,
     isExpiringSoon,
+    ...expiryFlags,
     isExpired,
     isOverdue,
     showPopup,
@@ -951,19 +992,29 @@ const getMySubscription = async (req, res) => {
       if (existingCount === 0) {
         await SubscriptionPlan.seedDefaultPlans();
         const freePlan =
-          (await SubscriptionPlan.findOne({ code: 'free', isActive: true, isArchived: { $ne: true } })) ||
-          (await SubscriptionPlan.findOne({ isActive: true, isArchived: { $ne: true } }).sort({ _id: 1 })) ||
-          defaultPlans[0];
+          await SubscriptionPlan.findOne({
+            code: 'free',
+            isActive: true,
+            isArchived: { $ne: true },
+          });
+        if (!freePlan) {
+          return res.status(503).json({
+            success: false,
+            message: 'The Free Plan is currently unavailable. Please try again later.',
+          });
+        }
 
-        const freeDays = Number(freePlan.durationDays) || 30;
+        const freeDays = FREE_PLAN_DURATION_DAYS;
         const startDate = new Date();
         const endDate = new Date(startDate.getTime() + freeDays * 24 * 60 * 60 * 1000);
-        const freePrice = Number(freePlan.price !== undefined ? freePlan.price : freePlan.amount) || 0;
+        const freePrice = 0;
 
         activeSub = await Subscription.create({
           userId,
           user: userId,
           ...buildPlanSnapshotFields(freePlan),
+          duration: `${freeDays} Days`,
+          durationDays: freeDays,
           originalAmount: freePrice,
           discountPercentage: 0,
           discountAmount: 0,
@@ -973,6 +1024,7 @@ const getMySubscription = async (req, res) => {
           paymentMethod: freePrice === 0 ? 'free' : 'online',
           paymentStatus: 'completed',
           status: 'active',
+          approveStatus: 'approve',
           startDate,
           endDate,
           notes: `Automatic ${freeDays}-day ${freePlan.name || 'Free Plan'} activated`,
@@ -1024,7 +1076,6 @@ const getMySubscription = async (req, res) => {
               billingCycle: snap.billingCycle,
               badge: snap.badge,
               description: snap.description,
-              features: snap.features,
               price: cleanPrice,
               amount: cleanPrice,
               paymentMethod: subObj.paymentMethod,
@@ -1083,7 +1134,6 @@ const getMySubscription = async (req, res) => {
         billingCycle: snap.billingCycle,
         badge: snap.badge,
         description: snap.description,
-        features: snap.features,
         price: cleanPrice,
         amount: cleanPrice,
         paymentMethod: subObj.paymentMethod,
@@ -1160,13 +1210,18 @@ const purchaseSubscription = async (req, res) => {
       });
     }
 
-    const method = String(paymentMethod).toLowerCase().trim();
     const now = new Date();
-    const durationDays = Number(plan.durationDays) || 30;
+    const isFreePlan = String(plan.code || '').trim().toLowerCase() === 'free' || Number(plan._id) === 1;
+    const method = isFreePlan ? 'free' : String(paymentMethod).toLowerCase().trim();
+    const durationDays = isFreePlan
+      ? FREE_PLAN_DURATION_DAYS
+      : Number(plan.durationDays) || 30;
     const startDate = now;
     const endDate = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000);
 
-    const finalAmount = Number(plan.price !== undefined ? plan.price : plan.amount) || 0;
+    const finalAmount = isFreePlan
+      ? 0
+      : Number(plan.price !== undefined ? plan.price : plan.amount) || 0;
 
     let paymentStatus = 'pending';
     const rawReqPay = reqPaymentStatus !== undefined ? String(reqPaymentStatus).trim().toLowerCase() : '';
@@ -1189,7 +1244,12 @@ const purchaseSubscription = async (req, res) => {
       );
     }
 
-    const snapshot = buildPlanSnapshotFields(plan);
+    const snapshot = {
+      ...buildPlanSnapshotFields(plan),
+      ...(isFreePlan
+        ? { duration: `${FREE_PLAN_DURATION_DAYS} Days`, durationDays: FREE_PLAN_DURATION_DAYS }
+        : {}),
+    };
     const subscription = await Subscription.create({
       userId,
       user: userId,
@@ -1203,6 +1263,7 @@ const purchaseSubscription = async (req, res) => {
       paymentMethod: method,
       paymentStatus,
       status,
+      approveStatus: status === 'active' ? 'approve' : 'pending',
       startDate,
       endDate,
       notes: typeof notes === 'string' ? notes.trim() : `Subscribed to ${plan.name} plan via ${method}`,
@@ -1237,6 +1298,8 @@ const purchaseSubscription = async (req, res) => {
         paymentStatus,
         status,
         isActive: status === 'active',
+        remainingDays: durationDays,
+        ...getSubscriptionExpiryFlags(status, durationDays),
         startDate: formatYMD(startDate),
         endDate: formatYMD(endDate),
         user: userSummary,
@@ -1378,7 +1441,11 @@ const activateSubscription = async (req, res) => {
 
     const targetUid = subscription.user?._id || subscription.user;
     const planDoc = await SubscriptionPlan.findById(subscription.plan);
-    const durationDays = Number(subscription.durationDays) || planDoc?.durationDays || 30;
+    const isFreePlan = String(subscription.planCode || planDoc?.code || '').trim().toLowerCase() === 'free' ||
+      Number(subscription.plan) === 1;
+    const durationDays = isFreePlan
+      ? FREE_PLAN_DURATION_DAYS
+      : Number(subscription.durationDays) || planDoc?.durationDays || 30;
     const now = new Date();
 
     if (nextIsActive) {
@@ -1389,15 +1456,33 @@ const activateSubscription = async (req, res) => {
 
       // Keep existing unexpired endDate if valid; otherwise grant fresh validity window
       const existingEnd = subscription.endDate ? new Date(subscription.endDate) : null;
-      const startDate = existingEnd && existingEnd > now && subscription.startDate ? subscription.startDate : now;
+      const existingStart = subscription.startDate ? new Date(subscription.startDate) : null;
+      const existingFreeEnd = isFreePlan && existingStart
+        ? new Date(existingStart.getTime() + FREE_PLAN_DURATION_DAYS * 24 * 60 * 60 * 1000)
+        : null;
+      const keepExistingFreeWindow = Boolean(existingFreeEnd && existingFreeEnd > now);
+      const startDate = isFreePlan
+        ? keepExistingFreeWindow
+          ? existingStart
+          : now
+        : existingEnd && existingEnd > now && subscription.startDate
+        ? subscription.startDate
+        : now;
       const endDate =
-        existingEnd && existingEnd > now
+        isFreePlan
+          ? keepExistingFreeWindow
+            ? existingFreeEnd
+            : new Date(now.getTime() + FREE_PLAN_DURATION_DAYS * 24 * 60 * 60 * 1000)
+          : existingEnd && existingEnd > now
           ? existingEnd
           : new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000);
 
       subscription.status = 'active';
+      subscription.approveStatus = 'approve';
       subscription.paymentStatus = 'completed';
       subscription.startDate = startDate;
+      subscription.duration = `${durationDays} Days`;
+      subscription.durationDays = durationDays;
       subscription.endDate = endDate;
       await subscription.save();
 
@@ -1410,6 +1495,7 @@ const activateSubscription = async (req, res) => {
       }
     } else {
       subscription.status = 'cancelled';
+      subscription.approveStatus = 'cancel';
       await subscription.save();
     }
 
@@ -1435,6 +1521,7 @@ const activateSubscription = async (req, res) => {
         status: subscription.status,
         isActive: subscription.status === 'active',
         remainingDays,
+        ...getSubscriptionExpiryFlags(subscription.status, remainingDays),
         startDate: formatYMD(subscription.startDate),
         endDate: formatYMD(subscription.endDate),
         user: uSummary,
@@ -1466,6 +1553,10 @@ const getAllSubscriptions = async (req, res) => {
 
     const { page: currentPage, limit: itemPerPage, skip } = getPaginationParams(req.query, 20);
     const now = new Date();
+    await Subscription.updateMany(
+      { status: 'active', endDate: { $lt: now } },
+      { status: 'expired', paymentStatus: 'pending' }
+    );
 
     const [result] = await Subscription.aggregate([
       { $match: filter },
@@ -1515,6 +1606,10 @@ const getAllSubscriptions = async (req, res) => {
     const formatted = subs.map((item) => {
       let st = item.status;
       if (st === 'active' && new Date(item.endDate) < now) st = 'expired';
+      const remainingDays =
+        st === 'active'
+          ? Math.max(0, Math.ceil((new Date(item.endDate) - now) / (1000 * 60 * 60 * 24)))
+          : 0;
       return {
         _id: item._id,
         planId: item.plan?._id || item.plan,
@@ -1524,6 +1619,8 @@ const getAllSubscriptions = async (req, res) => {
         paymentStatus: item.paymentStatus,
         status: st,
         isActive: st === 'active',
+        remainingDays,
+        ...getSubscriptionExpiryFlags(st, remainingDays),
         startDate: formatYMD(item.startDate),
         endDate: formatYMD(item.endDate),
         user: item.user

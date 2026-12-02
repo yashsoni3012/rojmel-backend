@@ -4,6 +4,7 @@ const User = require('../models/User');
 const Subscription = require('../models/Subscription');
 const { SubscriptionPlan } = require('../models/SubscriptionPlan');
 const { extractSubscriptionPlanSnapshot } = require('./subscriptionController');
+const getSubscriptionExpiryFlags = require('../utils/subscriptionExpiry');
 const { processProfileImage } = require('../utils/imageUploadHelper');
 const { formatDate } = require('../utils/dateAndCategoryHelper');
 const { extractToken, extractAdminToken, isTokenBlacklisted, blacklistToken } = require('../middleware/authMiddleware');
@@ -354,7 +355,7 @@ const getUserById = async (req, res) => {
       status: 'active',
     })
       .sort({ endDate: -1 })
-      .populate('plan', 'code name duration durationDays billingCycle badge description features')
+      .populate('plan', 'code name duration durationDays billingCycle badge description')
       .lean();
 
     let subData = null;
@@ -375,13 +376,13 @@ const getUserById = async (req, res) => {
         duration: snap.duration || '30 Days',
         durationDays: snap.durationDays || 30,
         billingCycle: snap.billingCycle || 'free',
-        features: snap.features,
         status: activeSub.status,
         paymentStatus: activeSub.paymentStatus,
         paymentMethod: activeSub.paymentMethod,
         startDate: formatDate(activeSub.startDate),
         endDate: formatDate(activeSub.endDate),
         remainingDays,
+        ...getSubscriptionExpiryFlags(activeSub.status, remainingDays),
       };
     }
 

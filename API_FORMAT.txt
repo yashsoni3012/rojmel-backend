@@ -83,12 +83,8 @@ Request Body Fields:
   - businessType    : string  (optional)  -> Type of business (e.g., "Grocery / Kirana Store", "Retail Shop")
   - city            : string  (optional)  -> City / Location (e.g., "Ahmedabad")
   - address         : string  (optional)  -> Full address (e.g., "Maninagar, Ahmedabad")
-  - planId / plan   : number|string (optional) -> Plan ID (1, 2, 3, 4) or code ("free", "monthly", "quarterly", "half_yearly")
-                                                   * NOTE: If omitted, the system AUTOMATICALLY allots the
-                                                     7-Day Free Trial (₹0) plan by default!
-  - paymentMethod   : string  (optional)  -> "free", "cash", "upi", "card", "online" (default: "free" for trial, "online" for paid)
-  - paymentStatus   : string  (optional)  -> "paid", "pending", "not_required"
-  - couponCode      : string  (optional)  -> Coupon code if applicable
+  - planId / plan   : ignored; all accounts are assigned the system Free Plan for exactly 30 days.
+  - payment fields  : ignored during registration; purchase paid plans after creating the account.
 
 Validation Rules & Error Messages:
   - Mobile not 10 digits        -> 400 "Mobile number must be exactly 10 digits"
@@ -99,7 +95,7 @@ Validation Rules & Error Messages:
   - Duplicate email             -> 409 "User already exists with this email address"
   - Duplicate mobile            -> 409 "User already exists with this mobile number"
 
-Request Body Example (Free Trial - default):
+Request Body Example (Free Plan assigned automatically):
 {
   "ownerName": "Yash Ranpura",
   "email": "yash@gmail.com",
@@ -109,8 +105,7 @@ Request Body Example (Free Trial - default):
   "shopName": "Yash General Store",
   "businessType": "Grocery / Kirana Store",
   "city": "Ahmedabad",
-  "address": "Maninagar, Ahmedabad",
-  "planId": 1
+  "address": "Maninagar, Ahmedabad"
 }
 
 Success Response (201 Created):
@@ -136,19 +131,19 @@ Success Response (201 Created):
     "subscription": {
       "_id": 1,
       "planId": 1,
-      "planName": "Free Trial",
+      "planName": "Free Plan",
       "code": "free",
       "price": 0,
       "amount": 0,
-      "duration": "7 Days",
-      "durationDays": 7,
-      "billingCycle": "trial",
+      "duration": "30 Days",
+      "durationDays": 30,
+      "billingCycle": "free",
       "status": "active",
-      "paymentStatus": "not_required",
+      "paymentStatus": "completed",
       "paymentMethod": "free",
       "startDate": "2026-11-25",
-      "endDate": "2026-12-02",
-      "remainingDays": 7
+      "endDate": "2026-12-25",
+      "remainingDays": 30
     }
   }
 }
@@ -480,24 +475,24 @@ Success Response (200 OK):
       "address": "",
       "role": "super_admin",
       "planId": 1,
-      "currentPlan": "Free Trial",
+      "currentPlan": "Free Plan",
       "profileImage": "https://example.com/avatar.png",
       "subscription": {
         "_id": 7,
         "planId": 1,
-        "planName": "Free Trial",
+        "planName": "Free Plan",
         "code": "free",
         "price": 0,
         "amount": 0,
-        "duration": "7 Days",
-        "durationDays": 7,
-        "billingCycle": "trial",
+        "duration": "30 Days",
+        "durationDays": 30,
+        "billingCycle": "free",
         "status": "active",
-        "paymentStatus": "not_required",
+        "paymentStatus": "completed",
         "paymentMethod": "free",
         "startDate": "25-11-2026 11:41 AM",
-        "endDate": "02-12-2026 11:41 AM",
-        "remainingDays": 7
+        "endDate": "25-12-2026 11:41 AM",
+        "remainingDays": 30
       },
       "createdAt": "14-11-2026 03:18 PM",
       "updatedAt": "25-11-2026 11:41 AM"
@@ -516,24 +511,24 @@ Success Response (200 OK):
       "address": "Maninagar, Ahmedabad",
       "role": "admin",
       "planId": 1,
-      "currentPlan": "Free Trial",
+      "currentPlan": "Free Plan",
       "profileImage": null,
       "subscription": {
         "_id": 2,
         "planId": 1,
-        "planName": "Free Trial",
+        "planName": "Free Plan",
         "code": "free",
         "price": 0,
         "amount": 0,
-        "duration": "7 Days",
-        "durationDays": 7,
-        "billingCycle": "trial",
+        "duration": "30 Days",
+        "durationDays": 30,
+        "billingCycle": "free",
         "status": "active",
-        "paymentStatus": "not_required",
+        "paymentStatus": "completed",
         "paymentMethod": "free",
         "startDate": "25-11-2026 11:41 AM",
-        "endDate": "02-12-2026 11:41 AM",
-        "remainingDays": 7
+        "endDate": "25-12-2026 11:41 AM",
+        "remainingDays": 30
       },
       "createdAt": "14-11-2026 02:07 PM",
       "updatedAt": "25-11-2026 11:41 AM"
@@ -571,24 +566,24 @@ Success Response (200 OK):
     "address": "Maninagar, Ahmedabad",
     "role": "admin",
     "planId": 1,
-    "currentPlan": "Free Trial",
+    "currentPlan": "Free Plan",
     "profileImage": null,
     "subscription": {
       "_id": 2,
       "planId": 1,
-      "planName": "Free Trial",
+      "planName": "Free Plan",
       "code": "free",
       "price": 0,
       "amount": 0,
-      "duration": "7 Days",
-      "durationDays": 7,
-      "billingCycle": "trial",
+      "duration": "30 Days",
+      "durationDays": 30,
+      "billingCycle": "free",
       "status": "active",
-      "paymentStatus": "not_required",
+      "paymentStatus": "completed",
       "paymentMethod": "free",
       "startDate": "25-11-2026 11:41 AM",
-      "endDate": "02-12-2026 11:41 AM",
-      "remainingDays": 7
+      "endDate": "25-12-2026 11:41 AM",
+      "remainingDays": 30
     },
     "createdAt": "14-11-2026 02:07 PM",
     "updatedAt": "25-11-2026 11:41 AM"
@@ -1597,11 +1592,8 @@ Success Response (200 OK):
 
 [8.1] GET ACTIVE SUBSCRIPTION PLANS
 Endpoint : GET /api/subscription/plans   (Public / Protected)
-Description: Returns active plans. The default catalog includes:
-  1. Free Trial: 7 Days (₹0 - can be applied only once per user)
-  2. Monthly   : 1 Month (₹69)
-  3. 3 Months  : 3 Months (₹199)
-  4. 6 Months  : 6 Months (₹379)
+Description: Returns active plans. The system-managed Free Plan is always active,
+  costs ₹0, and is valid for exactly 30 days. Super Admins can add paid plans.
 
 Example URL:
   http://localhost:5000/api/subscription/plans
@@ -1609,103 +1601,27 @@ Example URL:
 Success Response (200 OK):
 {
   "success": true,
-  "count": 4,
+  "count": 1,
   "data": [
     {
       "_id": 1,
-      "name": "Free Trial",
+      "name": "Free Plan",
       "code": "free",
       "price": 0,
       "amount": 0,
-      "duration": "7 Days",
-      "durationDays": 7,
-      "billingCycle": "free",
-      "badge": "7 Days Trial",
-      "isPopular": false,
-      "canApply": true,
-      "description": "7 days free trial (can be applied only once)",
-      "features": [
-        "Date-wise filtered Excel download (Daily, Monthly & Yearly calculated reports)",
-        "Daily, Monthly & Yearly financial report analytics & calculated summaries",
-        "Daily Income, Expense, Petrol & Savings tracking with auto net balance",
-        "Category-wise expense breakdown & statistical analytics",
-        "Local offline storage & secure cloud sync",
-        "Full access for 7 days (single-use trial)"
-      ],
-      "isActive": true
-    },
-    {
-      "_id": 2,
-      "name": "Monthly",
-      "code": "monthly",
-      "price": 69,
-      "amount": 69,
-      "duration": "1 Month",
+      "duration": "30 Days",
       "durationDays": 30,
-      "billingCycle": "monthly",
-      "badge": "Popular",
-      "isPopular": true,
-      "canApply": true,
-      "description": "Full ledger & insights access for 1 month at ₹69",
-      "features": [
-        "Date-wise filtered Excel download (Daily, Monthly & Yearly calculated reports)",
-        "Daily, Monthly & Yearly financial report analytics & calculated summaries",
-        "Daily Income, Expense, Petrol & Savings tracking with auto net balance",
-        "Category-wise expense breakdown & statistical analytics",
-        "Local offline storage & secure cloud sync",
-        "Unlimited entries across all modules for 1 Month",
-        "Automated monthly budgeting & alerts"
-      ],
-      "isActive": true
-    },
-    {
-      "_id": 3,
-      "name": "3 Months",
-      "code": "quarterly",
-      "price": 199,
-      "amount": 199,
-      "duration": "3 Months",
-      "durationDays": 90,
-      "billingCycle": "quarterly",
-      "badge": "Popular",
+      "billingCycle": "free",
+      "badge": "30 Days Free",
       "isPopular": false,
-      "canApply": true,
-      "description": "Full ledger & insights access for 3 months at ₹199",
+      "description": "30 days free access",
       "features": [
         "Date-wise filtered Excel download (Daily, Monthly & Yearly calculated reports)",
         "Daily, Monthly & Yearly financial report analytics & calculated summaries",
         "Daily Income, Expense, Petrol & Savings tracking with auto net balance",
         "Category-wise expense breakdown & statistical analytics",
         "Local offline storage & secure cloud sync",
-        "Unlimited entries across all modules for 3 Months",
-        "Automated monthly budgeting & alerts",
-        "Multi-account ledger management"
-      ],
-      "isActive": true
-    },
-    {
-      "_id": 4,
-      "name": "6 Months",
-      "code": "half_yearly",
-      "price": 379,
-      "amount": 379,
-      "duration": "6 Months",
-      "durationDays": 180,
-      "billingCycle": "half-yearly",
-      "badge": "Best Value",
-      "isPopular": false,
-      "canApply": true,
-      "description": "Full ledger & insights access for 6 months at ₹379",
-      "features": [
-        "Date-wise filtered Excel download (Daily, Monthly & Yearly calculated reports)",
-        "Daily, Monthly & Yearly financial report analytics & calculated summaries",
-        "Daily Income, Expense, Petrol & Savings tracking with auto net balance",
-        "Category-wise expense breakdown & statistical analytics",
-        "Local offline storage & secure cloud sync",
-        "Unlimited entries across all modules for 6 Months",
-        "Automated monthly budgeting & alerts",
-        "Multi-account ledger management",
-        "Priority cloud sync & direct developer assistance"
+        "Full access for 30 days"
       ],
       "isActive": true
     }
@@ -1722,17 +1638,20 @@ GET /api/subscription/plans/admin
 POST /api/subscription/plans
   Creates a plan and assigns the next available numeric ID.
   Required fields: name, code, amount (or price), duration, durationDays.
+  The system-managed `free` plan cannot be created separately.
   Optional fields: originalAmount, discountPercentage, discountAmount,
   billingCycle, badge, isPopular, couponCode, description, features, isActive.
   Returns 201 on success. Plan codes must be unique.
 
 PATCH /api/subscription/plans/:id
 PUT   /api/subscription/plans/:id
-  Updates the supplied plan fields.
+  Updates the supplied plan fields. The Free Plan must remain active, free, and
+  valid for exactly 30 days.
 
 DELETE /api/subscription/plans/:id
   Deletes a plan only when no subscriptions reference it and at least one
-  other plan remains. Returns 409 when deletion is blocked.
+  other plan remains. The system-managed Free Plan cannot be deleted.
+  Returns 409 when deletion is blocked.
 
 
 [8.2] VALIDATE / APPLY COUPON
@@ -1781,7 +1700,9 @@ Success Response (200 OK):
 
 [8.4] GET MY SUBSCRIPTION (WITH EXPIRY & OVERDUE POPUP SUPPORT)
 Endpoint : GET /api/subscription/my-subscription   (Protected)
-Description: Returns user's currently active subscription along with remaining days, overdue/expiry warning popup helper fields, and populated user foreign key at the end (user: { _id, ownerName }).
+Description: Returns the user's subscription state and expiry tracking flags. Active
+  subscriptions expiring within 7 days have isExpiringIn7Days=true; those expiring
+  within 3 days also have isExpiringIn3Days=true. Account isActive is independent.
 
 Success Response (200 OK) - Active Plan:
 {
@@ -1789,16 +1710,18 @@ Success Response (200 OK) - Active Plan:
   "data": {
     "_id": 1,
     "planId": 1,
-    "planName": "Free Trial",
+    "planName": "Free Plan",
     "price": 0,
     "amount": 0,
     "paymentMethod": "free",
     "paymentStatus": "not_required",
     "status": "active",
-    "startDate": "23-11-2026 05:30 AM",
-    "endDate": "30-11-2026 05:30 AM",
+    "startDate": "01-12-2026 05:30 AM",
+    "endDate": "31-12-2026 05:30 AM",
     "remainingDays": 7,
     "isExpiringSoon": false,
+    "isExpiringIn7Days": true,
+    "isExpiringIn3Days": false,
     "isExpired": false,
     "isOverdue": false,
     "showPopup": false,
@@ -1812,24 +1735,26 @@ Success Response (200 OK) - Active Plan:
   }
 }
 
-Success Response (200 OK) - When Plan Is Overdue Soon (Remaining Days <= 2):
+Success Response (200 OK) - When Plan Is Expiring Within 3 Days:
 {
   "success": true,
   "data": {
     "_id": 1,
     "planId": 1,
-    "planName": "Free Trial",
+    "planName": "Free Plan",
     "price": 0,
     "amount": 0,
     "status": "active",
     "remainingDays": 2,
     "isExpiringSoon": true,
+    "isExpiringIn7Days": true,
+    "isExpiringIn3Days": true,
     "isExpired": false,
     "isOverdue": false,
     "showPopup": true,
     "popupType": "warning",
     "popupTitle": "Plan Expiring Soon",
-    "popupMessage": "Your Free Trial plan will overdue soon! Only 2 days remaining. Renew now to avoid any interruption.",
+    "popupMessage": "Your Free Plan will overdue soon! Only 2 days remaining. Renew now to avoid any interruption.",
     "user": {
       "_id": 3,
       "ownerName": "yash ranpura"
@@ -1843,18 +1768,20 @@ Success Response (200 OK) - When Plan Is Expired / Overdue:
   "data": {
     "_id": 1,
     "planId": 1,
-    "planName": "Free Trial",
+    "planName": "Free Plan",
     "price": 0,
     "amount": 0,
     "status": "expired",
     "remainingDays": 0,
     "isExpiringSoon": false,
+    "isExpiringIn7Days": false,
+    "isExpiringIn3Days": false,
     "isExpired": true,
     "isOverdue": true,
     "showPopup": true,
     "popupType": "expired",
     "popupTitle": "Plan Expired",
-    "popupMessage": "Your Free Trial plan validity has expired. Please renew or upgrade your plan to continue using all features.",
+    "popupMessage": "Your Free Plan validity has expired. Please renew or upgrade your plan to continue using all features.",
     "user": {
       "_id": 3,
       "ownerName": "yash ranpura"
@@ -1868,7 +1795,7 @@ Endpoint : POST /api/subscription/purchase   (Protected)
 Headers  : Content-Type: application/json
 
 Request Body Fields:
-  - planId        : number | string (required) -> Plan ID (1: Free Trial, 2: Monthly, 3: 3 Months, 4: 6 Months)
+  - planId        : number | string (required) -> Plan ID from the active plan catalog (1 is the Free Plan)
   - paymentMethod : string          (optional) -> "cash", "upi", "card", "online", "free" (default: "cash")
   - autoActivate  : boolean         (optional) -> If true, automatically activates the subscription
 
@@ -1920,14 +1847,14 @@ Success Response (200 OK):
     {
       "_id": 1,
       "planId": 1,
-      "planName": "Free Trial",
+      "planName": "Free Plan",
       "price": 0,
       "amount": 0,
       "paymentMethod": "free",
-      "paymentStatus": "not_required",
+      "paymentStatus": "completed",
       "status": "active",
       "startDate": "23-11-2026 05:30 AM",
-      "endDate": "30-11-2026 05:30 AM",
+      "endDate": "23-12-2026 05:30 AM",
       "user": {
         "_id": 3,
         "ownerName": "yash ranpura"

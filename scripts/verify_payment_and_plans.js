@@ -29,14 +29,14 @@ const generateToken = require('../utils/generateToken');
     const allHaveIsActive = plansPublic.data.every((p) => typeof p.isActive === 'boolean');
     console.log('Public /plans -> hasCanApply:', hasCanApply, '| allHaveIsActive:', allHaveIsActive);
 
-    // Logged in user (ID 1 has used Free Trial)
+    // Logged in user (ID 1 has received the Free Plan)
     const token1 = generateToken(1, 'admin');
     const plansAuthRes = await fetch(base + '/api/subscription/plans', {
       headers: { Authorization: 'Bearer ' + token1 },
     });
     const plansAuth = await plansAuthRes.json();
     const freePlanAuth = plansAuth.data.find((p) => p.code === 'free');
-    console.log('Auth /plans (user 1) -> Free Trial isActive:', freePlanAuth.isActive, '| hasCanApply:', 'canApply' in freePlanAuth);
+    console.log('Auth /plans (user 1) -> Free Plan isActive:', freePlanAuth.isActive, '| hasCanApply:', 'canApply' in freePlanAuth);
 
     // 3. Test POST /api/auth/register with pending & cancelled & completed
     const baseBody = {

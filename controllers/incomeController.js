@@ -164,7 +164,7 @@ const createIncome = async (req, res) => {
     const userId = getAuthUserId(req);
 
     // Resolves whether frontend passes numeric ID, string ID, name ("Salary"), or object
-    const categoryId = await resolveCategory(category, 'income', userId);
+    const categoryId = await resolveCategory(category, 'income', userId, { requireActive: true });
     if (!categoryId) {
       return res.status(404).json({
         success: false,
@@ -190,9 +190,9 @@ const createIncome = async (req, res) => {
       data: populatedIncome,
     });
   } catch (error) {
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
       success: false,
-      message: 'Failed to record income',
+      message: error.statusCode ? error.message : 'Failed to record income',
       error: error.message,
     });
   }
@@ -224,7 +224,7 @@ const updateIncome = async (req, res) => {
     }
 
     if (category !== undefined) {
-      const categoryId = await resolveCategory(category, 'income', getAuthUserId(req));
+      const categoryId = await resolveCategory(category, 'income', getAuthUserId(req), { requireActive: true });
       if (!categoryId) {
         return res.status(404).json({
           success: false,
@@ -251,9 +251,9 @@ const updateIncome = async (req, res) => {
       data: populatedIncome,
     });
   } catch (error) {
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
       success: false,
-      message: 'Failed to update income entry',
+      message: error.statusCode ? error.message : 'Failed to update income entry',
       error: error.message,
     });
   }

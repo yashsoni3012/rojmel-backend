@@ -269,7 +269,7 @@ const createSavings = async (req, res) => {
     }
 
     // Resolves category foreign key object ID (finds existing or creates with type 'savings')
-    const categoryId = await resolveCategory(category, 'savings', userId);
+    const categoryId = await resolveCategory(category, 'savings', userId, { requireActive: true });
     if (!categoryId) {
       return res.status(404).json({
         success: false,
@@ -294,9 +294,9 @@ const createSavings = async (req, res) => {
       data: populatedSavings,
     });
   } catch (error) {
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
       success: false,
-      message: 'Failed to record savings entry',
+      message: error.statusCode ? error.message : 'Failed to record savings entry',
       error: error.message,
     });
   }
@@ -328,7 +328,7 @@ const updateSavings = async (req, res) => {
     const { date, category, amount, totalAmount, notes, note, description, paymentMode } = req.body || {};
 
     if (category !== undefined) {
-      const categoryId = await resolveCategory(category, 'savings', savings.userId);
+      const categoryId = await resolveCategory(category, 'savings', savings.userId, { requireActive: true });
       if (!categoryId) {
         return res.status(404).json({
           success: false,
@@ -365,9 +365,9 @@ const updateSavings = async (req, res) => {
       data: populated,
     });
   } catch (error) {
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
       success: false,
-      message: 'Failed to update savings entry',
+      message: error.statusCode ? error.message : 'Failed to update savings entry',
       error: error.message,
     });
   }

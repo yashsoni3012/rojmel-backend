@@ -23,7 +23,7 @@ const { formatDatesRecursively } = require('./utils/dateHelper');
 dotenv.config();
 
 // Connect to Database
-connectDB();
+const dbConnection = connectDB();
 
 const app = express();
 
@@ -69,7 +69,7 @@ app.use(
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'X-Admin-Context'],
     exposedHeaders: ['Retry-After'],
   })
 );
@@ -185,8 +185,10 @@ app.use(errorHandler);
 const PORT = process.env.PORT || 5000;
 
 if (process.env.NODE_ENV !== 'test') {
-  app.listen(PORT, () => {
-    console.log(`Server running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`);
+  dbConnection.then(() => {
+    app.listen(PORT, () => {
+      console.log(`Server running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`);
+    });
   });
 }
 

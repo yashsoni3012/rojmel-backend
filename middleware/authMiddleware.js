@@ -249,8 +249,62 @@ const requireActiveSubscription = async (req, res, next) => {
   }
 };
 
+/**
+ * Shared auth middleware for routes usable by both Vendor (`token`) and Super Admin (`adminToken`).
+ */
+const protectCategoryRoute = async (req, res, next) => {
+  const preferAdmin =
+    String(req.headers?.['x-admin-context'] || '').toLowerCase() === 'super_admin';
+  const token = preferAdmin
+    ? extractAdminToken(req) || extractToken(req)
+    : extractToken(req) || extractAdminToken(req);
+
+  if (!token || isTokenBlacklisted(token)) {
+    return res.status(401).json({
+      success: false,
+      message: 'Authentication required',
+    });
+  }
+
+  try {
+    const decoded = jwt.verify(
+      token,
+      process.env.JWT_SECRET || 'your_super_secret_jwt_key'
+    );
+    const userIdFromToken = decoded.userId !== undefined ? decoded.userId : decoded.id;
+    const user = await User.findById(userIdFromToken).select('-password');
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        message: 'Authentication required',
+      });
+    }
+
+    if (user.isActive === false) {
+      return res.status(403).json({
+        success: false,
+        code: 'ACCOUNT_INACTIVE',
+        message: 'Your account has been deactivated by Super Admin. Please contact support.',
+      });
+    }
+
+    req.user = user;
+    req.user.userId = user._id;
+    req.userId = user._id;
+    req.token = token;
+    req.isSuperAdmin = String(user.role || '').toLowerCase().trim() === 'super_admin';
+    return next();
+  } catch (error) {
+    return res.status(401).json({
+      success: false,
+      message: 'Authentication required',
+    });
+  }
+};
+
 module.exports = {
   protect,
+  protectCategoryRoute,
   requireSuperAdmin,
   requireActiveSubscription,
   blacklistToken,
