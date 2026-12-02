@@ -919,7 +919,7 @@ const activateSubscription = async (req, res) => {
 const getAllSubscriptions = async (req, res) => {
   try {
     const { approveStatus, status, userId } = req.query;
-    const filter = {};
+    const filter = { _id: { $ne: 3 } };
     if (approveStatus) filter.approveStatus = String(approveStatus).trim().toLowerCase();
     if (status) filter.status = String(status).trim().toLowerCase();
     if (userId && !isNaN(Number(userId))) filter.user = Number(userId);
@@ -927,15 +927,51 @@ const getAllSubscriptions = async (req, res) => {
     const { page: currentPage, limit: itemPerPage, skip } = getPaginationParams(req.query, 20);
     const now = new Date();
 
-    const [subs, totalItems] = await Promise.all([
-      Subscription.find(filter)
-        .populate('user', '_id ownerName name email mobile shopName')
-        .populate('plan', 'name code duration durationDays')
-        .sort({ _id: -1 })
-        .skip(skip)
-        .limit(itemPerPage),
-      Subscription.countDocuments(filter),
+    const [result] = await Subscription.aggregate([
+      { $match: filter },
+      {
+        $lookup: {
+          from: User.collection.name,
+          localField: 'user',
+          foreignField: '_id',
+          as: 'user',
+        },
+      },
+      { $unwind: '$user' },
+      { $sort: { _id: -1 } },
+      {
+        $facet: {
+          data: [
+            { $skip: skip },
+            { $limit: itemPerPage },
+            {
+              $project: {
+                _id: 1,
+                plan: 1,
+                planName: 1,
+                price: 1,
+                amount: 1,
+                paymentMethod: 1,
+                paymentStatus: 1,
+                status: 1,
+                approveStatus: 1,
+                startDate: 1,
+                endDate: 1,
+                user: {
+                  _id: '$user._id',
+                  ownerName: '$user.ownerName',
+                  name: '$user.name',
+                  profileImage: '$user.profileImage',
+                },
+              },
+            },
+          ],
+          totalItems: [{ $count: 'count' }],
+        },
+      },
     ]);
+    const subs = result?.data || [];
+    const totalItems = result?.totalItems?.[0]?.count || 0;
 
     const formatted = subs.map((item) => {
       let st = item.status;
@@ -953,7 +989,14 @@ const getAllSubscriptions = async (req, res) => {
         isActive: st === 'active',
         startDate: formatYMD(item.startDate),
         endDate: formatYMD(item.endDate),
-        user: item.user,
+        user: item.user
+          ? {
+              _id: item.user._id,
+              ownerName: item.user.ownerName,
+              name: item.user.name,
+              profileImage: item.user.profileImage,
+            }
+          : null,
       };
     });
 

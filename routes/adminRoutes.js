@@ -16,7 +16,6 @@ const {
 } = require('../controllers/adminController');
 const { changePassword } = require('../controllers/authController');
 const { requireSuperAdmin } = require('../middleware/authMiddleware');
-const adminAnalyticsRoutes = require('./adminAnalyticsRoutes');
 const {
   loginIpLimiter,
   loginEmailLimiter,
@@ -87,8 +86,5 @@ router.route('/profile')
 router.route('/change-password')
   .patch(requireSuperAdmin, changePassword)
   .post(requireSuperAdmin, changePassword);
-
-// /api/admin/analytics/* (Protected - Super Admin Vercel Web Analytics)
-router.use('/analytics', adminAnalyticsRoutes);
 
 module.exports = router;

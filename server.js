@@ -79,13 +79,10 @@ app.use(cookieParser());
 app.use(upload.any()); // Parses multipart/form-data for Postman form-data & file uploads
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
-// Format API dates for the existing UI; analytics keeps ISO date-range values.
 app.use((req, res, next) => {
   const originalJson = res.json.bind(res);
   res.json = function (body) {
-    const isAnalyticsRoute =
-      /^\/api\/(?:admin|users|vendors)\/analytics(?:\/|$)/.test(req.path);
-    if (body && typeof body === 'object' && !isAnalyticsRoute) {
+    if (body && typeof body === 'object') {
       body = formatDatesRecursively(body);
     }
     return originalJson(body);
@@ -130,13 +127,6 @@ const apiEndpointsHandler = (req, res) => {
       getProfile: '/api/admin/profile',
       updateProfile: '/api/admin/profile',
       changePassword: '/api/admin/change-password',
-      analyticsOverview: '/api/admin/analytics/overview',
-      analyticsPages: '/api/admin/analytics/pages',
-      analyticsEvents: '/api/admin/analytics/events',
-      analyticsTraffic: '/api/admin/analytics/traffic',
-      analyticsAudience: '/api/admin/analytics/audience',
-      analyticsNavigation: '/api/admin/analytics/navigation',
-      analyticsRealtime: '/api/admin/analytics/realtime',
     },
     userRoutes: {
       categories: '/api/categories',
