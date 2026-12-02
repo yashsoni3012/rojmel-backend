@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const Subscription = require('../models/Subscription');
 const { SubscriptionPlan } = require('../models/SubscriptionPlan');
+const { extractSubscriptionPlanSnapshot } = require('./subscriptionController');
 const { processProfileImage } = require('../utils/imageUploadHelper');
 const { formatDate } = require('../utils/dateAndCategoryHelper');
 const { extractToken, extractAdminToken, isTokenBlacklisted, blacklistToken } = require('../middleware/authMiddleware');
@@ -346,11 +347,12 @@ const getUserById = async (req, res) => {
       status: 'active',
     })
       .sort({ endDate: -1 })
-      .populate('plan', 'code name duration durationDays billingCycle')
+      .populate('plan', 'code name duration durationDays billingCycle badge description features')
       .lean();
 
     let subData = null;
     if (activeSub) {
+      const snap = extractSubscriptionPlanSnapshot(activeSub);
       const now = new Date();
       const remainingDays = Math.max(
         0,
@@ -358,14 +360,15 @@ const getUserById = async (req, res) => {
       );
       subData = {
         _id: activeSub._id,
-        planId: activeSub.plan ? (activeSub.plan._id || activeSub.plan) : (user.planId || 1),
-        planName: activeSub.planName || user.currentPlan || 'Free Trial',
-        code: activeSub.plan ? activeSub.plan.code : 'free',
+        planId: snap.planId || user.planId || 1,
+        planName: snap.planName || user.currentPlan || 'Free Plan',
+        code: snap.code || 'free',
         price: Number(activeSub.price !== undefined ? activeSub.price : activeSub.amount) || 0,
         amount: Number(activeSub.amount) || 0,
-        duration: activeSub.plan ? activeSub.plan.duration : '7 Days',
-        durationDays: activeSub.plan ? activeSub.plan.durationDays : 7,
-        billingCycle: activeSub.plan ? activeSub.plan.billingCycle : 'trial',
+        duration: snap.duration || '3 Months',
+        durationDays: snap.durationDays || 90,
+        billingCycle: snap.billingCycle || 'free',
+        features: snap.features,
         status: activeSub.status,
         paymentStatus: activeSub.paymentStatus,
         paymentMethod: activeSub.paymentMethod,
@@ -858,7 +861,17 @@ const deleteUserById = async (req, res) => {
       });
     }
 
-    await Subscription.deleteMany({ user: user._id });
+    // Subscription and payment history must NEVER be deleted — only mark open subscriptions cancelled
+    await Subscription.updateMany(
+      { user: user._id, status: { $in: ['active', 'pending'] } },
+      {
+        $set: {
+          status: 'cancelled',
+          approveStatus: 'cancel',
+          notes: 'Vendor account deleted (subscription & payment history preserved)',
+        },
+      }
+    );
     await User.findByIdAndDelete(numId);
     await invalidateCachedEmail(user.email);
 

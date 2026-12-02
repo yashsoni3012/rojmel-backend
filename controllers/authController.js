@@ -3,7 +3,11 @@ const User = require('../models/User');
 const { SubscriptionPlan } = require('../models/SubscriptionPlan');
 const Subscription = require('../models/Subscription');
 const { Coupon } = require('../models/Coupon');
-const { resolvePlan } = require('./subscriptionController');
+const {
+  resolvePlan,
+  buildPlanSnapshotFields,
+  extractSubscriptionPlanSnapshot,
+} = require('./subscriptionController');
 const generateToken = require('../utils/generateToken');
 const sendEmail = require('../utils/sendEmail');
 const { processProfileImage } = require('../utils/imageUploadHelper');
@@ -71,7 +75,7 @@ const sendTokenResponse = (user, statusCode, res, message, extraData = {}) => {
       address: user.address || '',
       role: user.role,
       planId: user.planId !== undefined ? user.planId : (extraData.subscription ? extraData.subscription.planId : 1),
-      currentPlan: user.currentPlan || (extraData.subscription ? extraData.subscription.planName : 'Free Trial'),
+      currentPlan: user.currentPlan || (extraData.subscription ? extraData.subscription.planName : 'Free Plan'),
       paymentStatus: user.paymentStatus || 'completed',
       approveStatus: user.approveStatus || 'pending',
       profileImage: user.profileImage || null,
@@ -279,15 +283,27 @@ const registerUser = async (req, res) => {
 
     if (rawPlanIdentifier !== undefined && rawPlanIdentifier !== null && String(rawPlanIdentifier).trim() !== '') {
       targetPlan = await resolvePlan(rawPlanIdentifier);
+      if (targetPlan && (!targetPlan.isActive || targetPlan.isArchived)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Selected subscription plan is no longer active or available for registration.',
+        });
+      }
     }
 
-    // Default to Free Trial if no plan specified or not found
+    // Default to active Free Plan (3 Months) if no plan specified or not found
     if (!targetPlan) {
-      targetPlan = (await SubscriptionPlan.findOne({ code: 'free' })) || (await SubscriptionPlan.findById(1));
+      targetPlan =
+        (await SubscriptionPlan.findOne({ code: 'free', isActive: true, isArchived: { $ne: true } })) ||
+        (await SubscriptionPlan.findOne({ isActive: true, isArchived: { $ne: true } }).sort({ _id: 1 })) ||
+        (await SubscriptionPlan.findById(1));
     }
 
     const now = new Date();
-    const isFreePlan = targetPlan.code === 'free' || targetPlan._id === 1 || (Number(targetPlan.price ?? targetPlan.amount) === 0);
+    const isFreePlan =
+      targetPlan.code === 'free' ||
+      targetPlan._id === 1 ||
+      Number(targetPlan.price ?? targetPlan.amount ?? 0) === 0;
 
     // Validate paymentStatus (pending, cancelled, completed) BEFORE creating user or activating plan
     const rawPaymentStatus = paymentStatus ?? req.body?.payment_status;
@@ -339,7 +355,7 @@ const registerUser = async (req, res) => {
 
     await setCachedEmailExists(effectiveEmail, true, 300);
 
-    const durationDays = targetPlan.durationDays || (isFreePlan ? 365 : 30);
+    const durationDays = Number(targetPlan.durationDays) || (isFreePlan ? 90 : 30);
     const startDate = now;
     const endDate = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000);
 
@@ -384,8 +400,7 @@ const registerUser = async (req, res) => {
     const subscription = await Subscription.create({
       userId: user._id,
       user: user._id,
-      plan: targetPlan._id,
-      planName: targetPlan.name,
+      ...buildPlanSnapshotFields(targetPlan),
       originalAmount: origAmount,
       discountPercentage: discountPct,
       discountAmount: discountAmt,
@@ -401,7 +416,7 @@ const registerUser = async (req, res) => {
       notes: notes && typeof notes === 'string'
         ? notes.trim()
         : (isFreePlan
-            ? 'Automatic 7-day Free Trial allotted on user registration'
+            ? `Automatic ${targetPlan.duration || '3 Months'} Free Plan activated on user registration`
             : `Subscription for ${targetPlan.name} plan on user registration`),
     });
 
@@ -506,6 +521,7 @@ const loginUser = async (req, res) => {
         .populate('plan', 'code name duration durationDays billingCycle');
 
       if (activeSub) {
+        const snap = extractSubscriptionPlanSnapshot(activeSub);
         const remainingDays = Math.max(
           0,
           Math.ceil((new Date(activeSub.endDate) - new Date()) / (1000 * 60 * 60 * 24))
@@ -513,14 +529,15 @@ const loginUser = async (req, res) => {
         extraData = {
           subscription: {
             _id: activeSub._id,
-            planId: activeSub.plan ? (activeSub.plan._id || activeSub.plan) : undefined,
-            planName: activeSub.planName,
-            code: activeSub.plan ? activeSub.plan.code : undefined,
+            planId: snap.planId,
+            planName: snap.planName,
+            code: snap.code,
             price: Number(activeSub.price !== undefined ? activeSub.price : activeSub.amount) || 0,
             amount: Number(activeSub.amount) || 0,
-            duration: activeSub.plan ? activeSub.plan.duration : undefined,
-            durationDays: activeSub.plan ? activeSub.plan.durationDays : undefined,
-            billingCycle: activeSub.plan ? activeSub.plan.billingCycle : undefined,
+            duration: snap.duration,
+            durationDays: snap.durationDays,
+            billingCycle: snap.billingCycle,
+            features: snap.features,
             status: activeSub.status,
             paymentStatus: activeSub.paymentStatus,
             paymentMethod: activeSub.paymentMethod,
@@ -914,26 +931,28 @@ const getProfile = async (req, res) => {
         endDate: { $gte: now },
       })
         .sort({ endDate: -1 })
-        .populate('plan', 'code name duration durationDays billingCycle');
+        .populate('plan', 'code name duration durationDays billingCycle badge description features');
 
       if (activeSub) {
         if (user.paymentStatus !== 'completed') {
           user.paymentStatus = 'completed';
           await user.save();
         }
+        const snap = extractSubscriptionPlanSnapshot(activeSub);
         const remainingDays = Math.max(
           0,
           Math.ceil((new Date(activeSub.endDate) - now) / (1000 * 60 * 60 * 24))
         );
         subscriptionData = {
-          planId: activeSub.plan ? (activeSub.plan._id || activeSub.plan) : undefined,
-          planName: activeSub.planName,
-          code: activeSub.plan ? activeSub.plan.code : undefined,
+          planId: snap.planId,
+          planName: snap.planName,
+          code: snap.code,
           price: Number(activeSub.price !== undefined ? activeSub.price : activeSub.amount) || 0,
           amount: Number(activeSub.amount) || 0,
-          duration: activeSub.plan ? activeSub.plan.duration : undefined,
-          durationDays: activeSub.plan ? activeSub.plan.durationDays : undefined,
-          billingCycle: activeSub.plan ? activeSub.plan.billingCycle : undefined,
+          duration: snap.duration,
+          durationDays: snap.durationDays,
+          billingCycle: snap.billingCycle,
+          features: snap.features,
           status: activeSub.status,
           approveStatus: activeSub.approveStatus || 'approve',
           isActive: true,
@@ -946,21 +965,23 @@ const getProfile = async (req, res) => {
       } else {
         const latestSub = await Subscription.findOne({ user: user._id })
           .sort({ _id: -1 })
-          .populate('plan', 'code name duration durationDays billingCycle');
+          .populate('plan', 'code name duration durationDays billingCycle badge description features');
         if (latestSub) {
           if (user.paymentStatus !== 'pending') {
             user.paymentStatus = 'pending';
             await user.save();
           }
+          const snap = extractSubscriptionPlanSnapshot(latestSub);
           subscriptionData = {
-            planId: latestSub.plan ? (latestSub.plan._id || latestSub.plan) : undefined,
-            planName: latestSub.planName,
-            code: latestSub.plan ? latestSub.plan.code : undefined,
+            planId: snap.planId,
+            planName: snap.planName,
+            code: snap.code,
             price: Number(latestSub.price !== undefined ? latestSub.price : latestSub.amount) || 0,
             amount: Number(latestSub.amount) || 0,
-            duration: latestSub.plan ? latestSub.plan.duration : undefined,
-            durationDays: latestSub.plan ? latestSub.plan.durationDays : undefined,
-            billingCycle: latestSub.plan ? latestSub.plan.billingCycle : undefined,
+            duration: snap.duration,
+            durationDays: snap.durationDays,
+            billingCycle: snap.billingCycle,
+            features: snap.features,
             status: 'expired',
             approveStatus: latestSub.approveStatus || 'approve',
             isActive: false,

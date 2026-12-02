@@ -2,7 +2,10 @@ const express = require('express');
 const router = express.Router();
 const {
   getPlans,
+  getAdminPlans,
+  createPlan,
   updatePlan,
+  deletePlan,
   applyCoupon,
   getCoupons,
   createCoupon,
@@ -14,10 +17,13 @@ const {
 } = require('../controllers/subscriptionController');
 const { protect, requireSuperAdmin } = require('../middleware/authMiddleware');
 
-// Public / Protected routes: View & customize plans
+// Public plan catalog and Super Admin plan management
+router.get('/plans/admin', requireSuperAdmin, getAdminPlans);
 router.get('/plans', getPlans);
+router.post('/plans', requireSuperAdmin, createPlan);
 router.put('/plans/:id', requireSuperAdmin, updatePlan);
 router.patch('/plans/:id', requireSuperAdmin, updatePlan);
+router.delete('/plans/:id', requireSuperAdmin, deletePlan);
 
 // Coupon endpoints
 router.post('/apply-coupon', applyCoupon);

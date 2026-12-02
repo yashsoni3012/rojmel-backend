@@ -37,6 +37,39 @@ const subscriptionSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    planCode: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    duration: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    durationDays: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    billingCycle: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    badge: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    description: {
+      type: String,
+      default: '',
+    },
+    features: {
+      type: [String],
+      default: [],
+    },
     originalAmount: {
       type: Number,
       default: 0,
@@ -157,6 +190,7 @@ subscriptionSchema.pre('validate', function () {
 
 subscriptionSchema.index({ user: 1, status: 1 });
 subscriptionSchema.index({ userId: 1, status: 1 });
+subscriptionSchema.index({ plan: 1, status: 1, endDate: -1 });
 subscriptionSchema.index({ endDate: -1 });
 
 subscriptionSchema.pre('save', async function () {

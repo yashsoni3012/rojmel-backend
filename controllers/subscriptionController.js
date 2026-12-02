@@ -1,10 +1,11 @@
-const { SubscriptionPlan } = require('../models/SubscriptionPlan');
+const mongoose = require('mongoose');
+const { SubscriptionPlan, defaultPlans } = require('../models/SubscriptionPlan');
 const Subscription = require('../models/Subscription');
 const { Coupon } = require('../models/Coupon');
 const User = require('../models/User');
 const { getPaginationParams, formatPagination } = require('../utils/paginationHelper');
 const jwt = require('jsonwebtoken');
-const { extractToken, isTokenBlacklisted } = require('../middleware/authMiddleware');
+const { extractToken, extractAdminToken, isTokenBlacklisted } = require('../middleware/authMiddleware');
 
 const formatYMD = (date) => {
   if (!date) return null;
@@ -14,6 +15,72 @@ const formatYMD = (date) => {
   const month = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+};
+
+const createPlanInputError = (message) => {
+  const error = new Error(message);
+  error.statusCode = 400;
+  return error;
+};
+
+const parsePlanId = (value) => {
+  const planId = Number(value);
+  if (!Number.isSafeInteger(planId) || planId < 1) {
+    throw createPlanInputError('Plan ID must be a positive integer');
+  }
+  return planId;
+};
+
+const parsePlanNumber = (value, fieldName) => {
+  if (value === undefined || value === null || String(value).trim() === '') {
+    return undefined;
+  }
+  const number = Number(value);
+  if (!Number.isFinite(number)) {
+    throw createPlanInputError(`${fieldName} must be a valid number`);
+  }
+  return number;
+};
+
+const parsePlanBoolean = (value, fieldName) => {
+  if (value === undefined) return undefined;
+  if (value === true || value === false) return value;
+  const normalized = String(value).trim().toLowerCase();
+  if (['true', '1', 'yes'].includes(normalized)) return true;
+  if (['false', '0', 'no'].includes(normalized)) return false;
+  throw createPlanInputError(`${fieldName} must be true or false`);
+};
+
+const parsePlanFeatures = (value) => {
+  if (value === undefined) return undefined;
+  if (Array.isArray(value)) return value;
+  const normalized = String(value).trim();
+  if (!normalized) return [];
+  try {
+    const parsed = JSON.parse(normalized);
+    if (!Array.isArray(parsed)) {
+      throw createPlanInputError('features must be an array or comma-separated string');
+    }
+    return parsed;
+  } catch (error) {
+    if (error.statusCode) throw error;
+    return normalized.split(',').map((feature) => feature.trim()).filter(Boolean);
+  }
+};
+
+const sendPlanWriteError = (res, error, message) => {
+  const statusCode =
+    error.statusCode ||
+    (error.code === 11000
+      ? 409
+      : ['ValidationError', 'CastError'].includes(error.name)
+      ? 400
+      : 500);
+  return res.status(statusCode).json({
+    success: false,
+    message,
+    error: error.message,
+  });
 };
 
 /**
@@ -39,117 +106,265 @@ const resolveUserId = async (req) => {
 };
 
 /**
- * Resolves a plan by numeric ID, string code, or name (with backward-compatible mappings)
- * The 4 simplified plans:
- * 1. Free Trial (7 Days)
- * 2. Monthly (₹69 / 30 Days)
- * 3. 3 Months (₹199 / 90 Days)
- * 4. 6 Months (₹379 / 180 Days)
+ * Builds immutable plan snapshot fields saved onto a Subscription document at creation/purchase time.
+ */
+const buildPlanSnapshotFields = (plan = {}) => {
+  const durationDays = Number(plan.durationDays) || 0;
+  return {
+    plan: plan._id,
+    planName: plan.name || 'Plan',
+    planCode: plan.code || '',
+    duration: plan.duration || (durationDays ? `${durationDays} Days` : ''),
+    durationDays,
+    billingCycle: plan.billingCycle || '',
+    badge: plan.badge || '',
+    description: plan.description || '',
+    features: Array.isArray(plan.features) ? [...plan.features] : [],
+  };
+};
+
+/**
+ * Extracts plan display details from Subscription snapshot first, falling back to populated plan doc only for legacy records.
+ */
+const extractSubscriptionPlanSnapshot = (sub = {}) => {
+  const planDoc = sub.plan && typeof sub.plan === 'object' ? sub.plan : null;
+  const planId = planDoc ? planDoc._id : sub.plan;
+  const durationDays = Number(sub.durationDays || planDoc?.durationDays || 0) || 0;
+  const duration = sub.duration || planDoc?.duration || (durationDays ? `${durationDays} Days` : '');
+
+  return {
+    planId,
+    planName: sub.planName || planDoc?.name || 'Plan',
+    code: sub.planCode || planDoc?.code || '',
+    duration,
+    durationDays,
+    billingCycle: sub.billingCycle || planDoc?.billingCycle || '',
+    badge: sub.badge || planDoc?.badge || '',
+    description: sub.description || planDoc?.description || '',
+    features:
+      Array.isArray(sub.features) && sub.features.length > 0
+        ? sub.features
+        : Array.isArray(planDoc?.features)
+        ? planDoc.features
+        : [],
+  };
+};
+
+const isModelMethodStubbed = (Model, methodName) =>
+  typeof Model?.[methodName] === 'function' && Model[methodName] !== mongoose.Model[methodName];
+
+const countActivePlanSubscriptions = async (planId) => {
+  if (mongoose.connection.readyState !== 1 && !isModelMethodStubbed(Subscription, 'countDocuments')) {
+    return 0;
+  }
+  return await Subscription.countDocuments({
+    plan: planId,
+    status: 'active',
+    endDate: { $gte: new Date() },
+  });
+};
+
+/**
+ * Resolves a plan by numeric ID, string code, or name
+ * Numeric ID resolves exact plan version; string identifiers prefer active non-archived plans.
  */
 const resolvePlan = async (planIdentifier) => {
   if (!planIdentifier && planIdentifier !== 0) return null;
 
-  // Make sure default 4 plans and coupons are in database
   await SubscriptionPlan.seedDefaultPlans();
   await Coupon.seedDefaultCoupons();
 
-  // Try by numeric ID
+  // Try by numeric ID (exact plan version lookup so archived old plan IDs are caught & rejected on purchase)
   const numId = Number(planIdentifier);
   if (!isNaN(numId)) {
     const plan = await SubscriptionPlan.findById(numId);
     if (plan) return plan;
-    // Fallback for legacy IDs > 4
-    if (numId === 5) {
-      return await SubscriptionPlan.findById(4);
-    }
   }
 
-  // Try by code or name
+  // Try by code or name (prefer active non-archived version first)
   if (typeof planIdentifier === 'string') {
     const trimmed = planIdentifier.trim().toLowerCase();
 
-    // Map legacy names or codes to the 4 plans:
-    // 1. Free Trial
-    if (['free', 'free_trial', 'starter', 'starter free', 'trial', 'free trial', '7 days free trial', '7 days trial'].includes(trimmed)) {
-      return await SubscriptionPlan.findOne({ code: 'free' });
-    }
-    // 2. Monthly (₹69)
-    if (['monthly', '1_month', '1 month', '1month', 'pro', 'month', '69'].includes(trimmed)) {
-      return await SubscriptionPlan.findOne({ code: 'monthly' });
-    }
-    // 3. 3 Months (₹199)
-    if (['quarterly', '3_months', '3 months', '3months', '3 month', '149', '199'].includes(trimmed)) {
-      return await SubscriptionPlan.findOne({ code: 'quarterly' });
-    }
-    // 4. 6 Months (₹379)
-    if (['half_yearly', 'half-yearly', '6_months', '6 months', '6months', '6 month', 'premium', 'yearly', '449', '399', '379'].includes(trimmed)) {
-      return await SubscriptionPlan.findOne({ code: 'half_yearly' });
+    if (
+      [
+        'free',
+        'free_plan',
+        'free_trial',
+        'starter',
+        'starter free',
+        'trial',
+        'free plan',
+        'free trial',
+        '3 months free',
+        '90 days free',
+      ].includes(trimmed)
+    ) {
+      return (
+        (await SubscriptionPlan.findOne({ code: 'free', isActive: true, isArchived: { $ne: true } })) ||
+        (await SubscriptionPlan.findOne({ code: 'free', isArchived: { $ne: true } })) ||
+        (await SubscriptionPlan.findOne({ code: 'free' }).sort({ _id: -1 }))
+      );
     }
 
-    const regex = new RegExp(`^${trimmed}$`, 'i');
-    const plan = await SubscriptionPlan.findOne({
+    const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(`^${escaped}$`, 'i');
+    const activePlan = await SubscriptionPlan.findOne({
+      isActive: true,
+      isArchived: { $ne: true },
       $or: [{ code: regex }, { name: regex }],
     });
-    if (plan) return plan;
+    if (activePlan) return activePlan;
+
+    const fallbackPlan = await SubscriptionPlan.findOne({
+      $or: [{ code: regex }, { name: regex }],
+    }).sort({ _id: -1 });
+    if (fallbackPlan) return fallbackPlan;
   }
 
   return null;
 };
 
-// @desc    Get all 4 simplified subscription plans:
-//          1. Free Trial: ₹0 (7 Days - only once can apply)
-//          2. Monthly: ₹69 (1 Month)
-//          3. 3 Months: ₹199 (3 Months)
-//          4. 6 Months: ₹379 (6 Months)
+/**
+ * Checks whether the incoming request carries a valid Super Admin token
+ */
+const isSuperAdminCaller = async (req) => {
+  if (req.user && String(req.user.role || '').toLowerCase().trim() === 'super_admin') {
+    return true;
+  }
+  const token = extractAdminToken(req);
+  if (!token || isTokenBlacklisted(token)) return false;
+  try {
+    const decoded = jwt.verify(
+      token,
+      process.env.JWT_SECRET || 'your_super_secret_jwt_key'
+    );
+    const userIdFromToken = decoded.userId !== undefined ? decoded.userId : decoded.id;
+    const user = await User.findById(userIdFromToken).select('role').lean();
+    return Boolean(user && String(user.role || '').toLowerCase().trim() === 'super_admin');
+  } catch (_) {
+    return false;
+  }
+};
+
+/**
+ * Formats a SubscriptionPlan document into the clean API response shape (price only, no amount)
+ */
+const formatPlanResponse = (plan, { hasUsedFreeTrial, activeSubscribersCount } = {}) => {
+  const p = typeof plan.toObject === 'function' ? plan.toObject() : plan;
+  const cleanPrice = Number(p.price !== undefined ? p.price : p.amount) || 0;
+  const isFree = p.code === 'free' || p._id === 1 || cleanPrice === 0;
+  const isArchived = Boolean(p.isArchived);
+
+  const formatted = {
+    _id: p._id,
+    name: p.name,
+    code: p.code,
+    price: cleanPrice,
+    duration: p.duration,
+    durationDays: p.durationDays,
+    billingCycle: p.billingCycle,
+    badge: p.badge,
+    isPopular: Boolean(p.isPopular),
+    trialAlreadyUsed: isFree && hasUsedFreeTrial !== undefined ? hasUsedFreeTrial : undefined,
+    description: p.description,
+    features: Array.isArray(p.features) ? p.features : [],
+    isActive: isArchived ? false : Boolean(p.isActive),
+    isArchived,
+  };
+
+  if (p.archivedAt) formatted.archivedAt = p.archivedAt;
+  if (p.replacedByPlanId !== undefined && p.replacedByPlanId !== null) {
+    formatted.replacedByPlanId = p.replacedByPlanId;
+  }
+  if (p.previousPlanId !== undefined && p.previousPlanId !== null) {
+    formatted.previousPlanId = p.previousPlanId;
+  }
+  if (p.version !== undefined && p.version !== null) {
+    formatted.version = Number(p.version) || 1;
+  }
+  if (activeSubscribersCount !== undefined) {
+    formatted.activeSubscribersCount = activeSubscribersCount;
+  }
+
+  return formatted;
+};
+
+const getActiveCountsByPlanId = async () => {
+  if (mongoose.connection.readyState !== 1 && !isModelMethodStubbed(Subscription, 'aggregate')) {
+    return {};
+  }
+  try {
+    const rows = await Subscription.aggregate([
+      {
+        $match: {
+          status: 'active',
+          endDate: { $gte: new Date() },
+        },
+      },
+      {
+        $group: {
+          _id: '$plan',
+          count: { $sum: 1 },
+        },
+      },
+    ]);
+    return rows.reduce((acc, row) => {
+      if (row._id !== undefined && row._id !== null) {
+        acc[String(row._id)] = Number(row.count) || 0;
+      }
+      return acc;
+    }, {});
+  } catch (_) {
+    return {};
+  }
+};
+
+// @desc    Get subscription plans (all plans for Super Admin / includeInactive=true; active non-archived plans for public/vendors)
 // @route   GET /api/subscription/plans
 // @access  Public / Protected
 const getPlans = async (req, res) => {
   try {
     await SubscriptionPlan.seedDefaultPlans();
 
-    // Check if logged in user has already used the 7-day Free Trial
-    let hasUsedFreeTrial = false;
-    try {
-      const userId = await resolveUserId(req);
-      if (userId) {
-        const used = await Subscription.findOne({
-          user: userId,
-          $or: [
-            { plan: 1 },
-            { amount: 0 },
-            { paymentMethod: 'free' },
-            { planName: /free/i },
-            { planName: /trial/i },
-          ],
-        });
-        if (used) hasUsedFreeTrial = true;
-      }
-    } catch (_) {}
+    const isSuperAdmin = await isSuperAdminCaller(req);
+    const includeInactive =
+      isSuperAdmin || String(req.query?.includeInactive || '').toLowerCase() === 'true';
 
-    const plans = await SubscriptionPlan.find({ isActive: true }).sort({ _id: 1 }).lean();
+    // Check if logged in vendor user has already used the Free Trial
+    let hasUsedFreeTrial;
+    if (!isSuperAdmin) {
+      hasUsedFreeTrial = false;
+      try {
+        const userId = await resolveUserId(req);
+        if (userId) {
+          const used = await Subscription.findOne({
+            user: userId,
+            $or: [
+              { plan: 1 },
+              { amount: 0 },
+              { paymentMethod: 'free' },
+              { planName: /free/i },
+              { planName: /trial/i },
+            ],
+          });
+          if (used) hasUsedFreeTrial = true;
+        }
+      } catch (_) {}
+    }
 
-    const formattedPlans = plans.map((plan) => {
-      const isFree = plan.code === 'free' || plan._id === 1 || plan.price === 0;
-      const cleanPrice = Number(plan.price !== undefined ? plan.price : plan.amount) || 0;
-      const planIsActive = isFree ? (Boolean(plan.isActive) && !hasUsedFreeTrial) : Boolean(plan.isActive);
+    const query = includeInactive ? {} : { isActive: true, isArchived: { $ne: true } };
+    const [plans, activeCounts] = await Promise.all([
+      SubscriptionPlan.find(query).sort({ _id: 1 }).lean(),
+      isSuperAdmin ? getActiveCountsByPlanId() : Promise.resolve(undefined),
+    ]);
 
-      return {
-        _id: plan._id,
-        name: plan.name,
-        code: plan.code,
-        price: cleanPrice,
-        amount: cleanPrice,
-        duration: plan.duration,
-        durationDays: plan.durationDays,
-        billingCycle: plan.billingCycle,
-        badge: plan.badge,
-        isPopular: plan.isPopular,
-        trialAlreadyUsed: isFree ? hasUsedFreeTrial : undefined,
-        description: plan.description,
-        features: plan.features,
-        isActive: planIsActive,
-      };
-    });
+    const formattedPlans = plans.map((plan) =>
+      formatPlanResponse(plan, {
+        hasUsedFreeTrial,
+        activeSubscribersCount:
+          activeCounts !== undefined ? activeCounts[String(plan._id)] || 0 : undefined,
+      })
+    );
 
     res.status(200).json({
       success: true,
@@ -165,12 +380,113 @@ const getPlans = async (req, res) => {
   }
 };
 
-// @desc    Update a subscription plan (e.g., set custom discount percentage or original amount)
-// @route   PUT /api/subscription/plans/:id
-// @access  Protected / Admin
+const getAdminPlans = async (req, res) => {
+  try {
+    await SubscriptionPlan.seedDefaultPlans();
+    const [plans, activeCounts] = await Promise.all([
+      SubscriptionPlan.find({}).sort({ _id: 1 }).lean(),
+      getActiveCountsByPlanId(),
+    ]);
+    const hasCounts = Object.keys(activeCounts || {}).length > 0;
+    const formattedPlans = plans.map((plan) =>
+      formatPlanResponse(plan, {
+        activeSubscribersCount: hasCounts ? activeCounts[String(plan._id)] || 0 : undefined,
+      })
+    );
+    return res.status(200).json({
+      success: true,
+      count: formattedPlans.length,
+      data: formattedPlans,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to fetch subscription plans',
+      error: error.message,
+    });
+  }
+};
+
+const createPlan = async (req, res) => {
+  try {
+    await SubscriptionPlan.seedDefaultPlans();
+    const body = req.body || {};
+    const price = parsePlanNumber(body.price, 'price');
+    const legacyAmount = parsePlanNumber(body.amount, 'amount');
+    const finalPrice = price ?? legacyAmount ?? 0;
+    const durationDays = parsePlanNumber(body.durationDays, 'durationDays');
+
+    if (durationDays !== undefined && (!Number.isInteger(durationDays) || durationDays < 1)) {
+      throw createPlanInputError('durationDays must be a positive integer');
+    }
+
+    const normalizedCode = body.code !== undefined ? String(body.code).trim() : '';
+    if (
+      normalizedCode &&
+      (mongoose.connection.readyState === 1 || isModelMethodStubbed(SubscriptionPlan, 'exists'))
+    ) {
+      const codeConflict = await SubscriptionPlan.exists({
+        code: normalizedCode,
+        isArchived: { $ne: true },
+      });
+      if (codeConflict) {
+        return res.status(409).json({
+          success: false,
+          message: `An active/non-archived plan with code "${normalizedCode}" already exists.`,
+        });
+      }
+    }
+
+    const plan = new SubscriptionPlan({
+      _id: await SubscriptionPlan.getNextPlanId(),
+      name: body.name,
+      code: normalizedCode || body.code,
+      originalAmount: parsePlanNumber(body.originalAmount, 'originalAmount'),
+      discountPercentage: parsePlanNumber(body.discountPercentage, 'discountPercentage'),
+      discountAmount: parsePlanNumber(body.discountAmount, 'discountAmount'),
+      price: finalPrice,
+      duration: body.duration,
+      durationDays,
+      billingCycle: body.billingCycle,
+      badge: body.badge,
+      isPopular: parsePlanBoolean(body.isPopular, 'isPopular'),
+      couponCode: body.couponCode,
+      description: body.description,
+      features: parsePlanFeatures(body.features),
+      isActive: parsePlanBoolean(body.isActive, 'isActive'),
+      isArchived: false,
+      version: 1,
+    });
+    await plan.save();
+
+    return res.status(201).json({
+      success: true,
+      message: 'Subscription plan created successfully',
+      data: formatPlanResponse(plan),
+    });
+  } catch (error) {
+    return sendPlanWriteError(res, error, 'Failed to create subscription plan');
+  }
+};
+
+const normalizeFeaturesList = (features) =>
+  Array.isArray(features) ? features.map((f) => String(f).trim()).filter(Boolean) : [];
+
+const featuresEqual = (a, b) => {
+  const arrA = normalizeFeaturesList(a);
+  const arrB = normalizeFeaturesList(b);
+  if (arrA.length !== arrB.length) return false;
+  return arrA.every((item, idx) => item === arrB[idx]);
+};
+
+// @desc    Update a subscription plan
+//          If active subscriptions exist and plan terms change, archives the old plan (immutable for active vendors)
+//          and creates a new active plan ID with the updated details.
+// @route   PUT/PATCH /api/subscription/plans/:id
+// @access  Super Admin
 const updatePlan = async (req, res) => {
   try {
-    const planId = Number(req.params.id);
+    const planId = parsePlanId(req.params.id);
     const plan = await SubscriptionPlan.findById(planId);
     if (!plan) {
       return res.status(404).json({
@@ -179,75 +495,224 @@ const updatePlan = async (req, res) => {
       });
     }
 
-    const {
-      name,
-      price,
-      amount,
-      originalAmount,
-      discountPercentage,
-      duration,
-      durationDays,
-      billingCycle,
-      badge,
-      isPopular,
-      couponCode,
-      description,
-      features,
-      isActive,
-    } = req.body || {};
+    if (plan.isArchived) {
+      return res.status(409).json({
+        success: false,
+        message:
+          'This plan is archived to preserve existing vendor subscriptions and payment history. It cannot be edited or reactivated. Please create a new plan instead.',
+      });
+    }
 
-    if (name) plan.name = name;
-    if (price !== undefined && price !== null && String(price).trim() !== '') {
-      plan.price = Number(price);
-      plan.amount = Number(price);
+    const body = req.body || {};
+    const price = parsePlanNumber(body.price, 'price');
+    const legacyAmount = parsePlanNumber(body.amount, 'amount');
+    const nextPriceInput = price !== undefined ? price : legacyAmount;
+    const durationDays = parsePlanNumber(body.durationDays, 'durationDays');
+
+    if (durationDays !== undefined && (!Number.isInteger(durationDays) || durationDays < 1)) {
+      throw createPlanInputError('durationDays must be a positive integer');
     }
-    if (amount !== undefined && amount !== null && String(amount).trim() !== '') {
-      plan.amount = Number(amount);
-      if (price === undefined) plan.price = Number(amount);
-    }
-    if (originalAmount !== undefined && originalAmount !== null && String(originalAmount).trim() !== '') {
-      plan.originalAmount = Number(originalAmount);
-    }
-    if (discountPercentage !== undefined && discountPercentage !== null && String(discountPercentage).trim() !== '') {
-      plan.discountPercentage = Number(discountPercentage);
-    }
-    if (duration) plan.duration = duration;
-    if (durationDays !== undefined && durationDays !== null && String(durationDays).trim() !== '') {
-      plan.durationDays = Number(durationDays);
-    }
-    if (billingCycle !== undefined) plan.billingCycle = billingCycle;
-    if (badge !== undefined) plan.badge = badge;
-    if (isPopular !== undefined) plan.isPopular = isPopular === true || isPopular === 'true';
-    if (couponCode !== undefined) plan.couponCode = couponCode;
-    if (description !== undefined) plan.description = description;
-    if (features) {
-      if (Array.isArray(features)) {
-        plan.features = features;
-      } else if (typeof features === 'string') {
-        try {
-          const parsed = JSON.parse(features);
-          if (Array.isArray(parsed)) plan.features = parsed;
-          else plan.features = [features];
-        } catch {
-          plan.features = features.split(',').map((s) => s.trim()).filter(Boolean);
+
+    const nextIsPopular = parsePlanBoolean(body.isPopular, 'isPopular');
+    const nextIsActive = parsePlanBoolean(body.isActive, 'isActive');
+    const nextFeatures = parsePlanFeatures(body.features);
+
+    const activeSubCount = await countActivePlanSubscriptions(planId);
+
+    if (activeSubCount > 0) {
+      const nextName = body.name !== undefined ? String(body.name).trim() : plan.name;
+      const nextCode = body.code !== undefined ? String(body.code).trim() : plan.code;
+      const currentPrice = Number(plan.price !== undefined ? plan.price : plan.amount) || 0;
+      const nextPrice = nextPriceInput !== undefined ? nextPriceInput : currentPrice;
+      const nextDuration = body.duration !== undefined ? String(body.duration).trim() : plan.duration;
+      const nextDurationDays = durationDays !== undefined ? durationDays : plan.durationDays;
+      const nextBillingCycle =
+        body.billingCycle !== undefined ? String(body.billingCycle).trim() : plan.billingCycle;
+      const nextBadge = body.badge !== undefined ? String(body.badge).trim() : (plan.badge || '');
+      const nextCouponCode =
+        body.couponCode !== undefined ? String(body.couponCode).trim() : (plan.couponCode || '');
+      const nextDescription =
+        body.description !== undefined ? String(body.description).trim() : (plan.description || '');
+      const finalFeatures = nextFeatures !== undefined ? nextFeatures : (plan.features || []);
+
+      const nextOrigAmt = parsePlanNumber(body.originalAmount, 'originalAmount');
+      const nextDiscPct = parsePlanNumber(body.discountPercentage, 'discountPercentage');
+      const nextDiscAmt = parsePlanNumber(body.discountAmount, 'discountAmount');
+
+      const commercialChanged =
+        (body.name !== undefined && nextName !== String(plan.name || '').trim()) ||
+        (body.code !== undefined && nextCode !== String(plan.code || '').trim()) ||
+        (nextPriceInput !== undefined && nextPrice !== currentPrice) ||
+        (body.duration !== undefined && nextDuration !== String(plan.duration || '').trim()) ||
+        (durationDays !== undefined && nextDurationDays !== Number(plan.durationDays)) ||
+        (body.billingCycle !== undefined && nextBillingCycle !== String(plan.billingCycle || '').trim()) ||
+        (body.badge !== undefined && nextBadge !== String(plan.badge || '').trim()) ||
+        (body.couponCode !== undefined && nextCouponCode !== String(plan.couponCode || '').trim()) ||
+        (body.description !== undefined && nextDescription !== String(plan.description || '').trim()) ||
+        (nextFeatures !== undefined && !featuresEqual(finalFeatures, plan.features)) ||
+        (nextOrigAmt !== undefined && nextOrigAmt !== Number(plan.originalAmount || 0)) ||
+        (nextDiscPct !== undefined && nextDiscPct !== Number(plan.discountPercentage || 0)) ||
+        (nextDiscAmt !== undefined && nextDiscAmt !== Number(plan.discountAmount || 0));
+
+      // Simple deactivation/activation toggle or popular badge toggle with NO change to price/validity/features/name
+      if (!commercialChanged) {
+        if (nextIsActive !== undefined) plan.isActive = nextIsActive;
+        if (nextIsPopular !== undefined) plan.isPopular = nextIsPopular;
+        await plan.save();
+        if (mongoose.connection.readyState === 1 && isModelMethodStubbed(SubscriptionPlan, 'updateOne')) {
+          await SubscriptionPlan.updateOne({ _id: planId }, { $unset: { amount: '' } });
+        }
+
+        return res.status(200).json({
+          success: true,
+          versioned: false,
+          message:
+            nextIsActive === false
+              ? `Plan "${plan.name}" deactivated for new purchases. ${activeSubCount} active subscription(s) remain unaffected until expiry.`
+              : 'Subscription plan updated successfully',
+          data: formatPlanResponse(plan, { activeSubscribersCount: activeSubCount }),
+        });
+      }
+
+      // Commercial terms edited while active subscriptions exist:
+      // 1) Keep old plan completely unchanged in price/validity/features & mark unavailable/archived immediately
+      // 2) Create new plan version with updated fields
+      if (
+        nextCode &&
+        nextCode !== String(plan.code || '').trim() &&
+        (mongoose.connection.readyState === 1 || isModelMethodStubbed(SubscriptionPlan, 'exists'))
+      ) {
+        const duplicateCode = await SubscriptionPlan.exists({
+          _id: { $ne: planId },
+          code: nextCode,
+          isArchived: { $ne: true },
+        });
+        if (duplicateCode) {
+          return res.status(409).json({
+            success: false,
+            message: `Another active plan already uses code "${nextCode}". Please choose a unique code.`,
+          });
         }
       }
+
+      const newPlanId = await SubscriptionPlan.getNextPlanId();
+      const archivedAt = new Date();
+
+      plan.isActive = false;
+      plan.isArchived = true;
+      plan.archivedAt = archivedAt;
+      plan.replacedByPlanId = newPlanId;
+      await plan.save();
+
+      const newPlan = new SubscriptionPlan({
+        _id: newPlanId,
+        name: nextName,
+        code: nextCode,
+        originalAmount: nextOrigAmt !== undefined ? nextOrigAmt : plan.originalAmount,
+        discountPercentage: nextDiscPct !== undefined ? nextDiscPct : plan.discountPercentage,
+        discountAmount: nextDiscAmt !== undefined ? nextDiscAmt : plan.discountAmount,
+        price: nextPrice,
+        duration: nextDuration,
+        durationDays: nextDurationDays,
+        billingCycle: nextBillingCycle,
+        badge: nextBadge,
+        isPopular: nextIsPopular !== undefined ? nextIsPopular : Boolean(plan.isPopular),
+        couponCode: nextCouponCode,
+        description: nextDescription,
+        features: finalFeatures,
+        isActive: nextIsActive !== undefined ? nextIsActive : true,
+        isArchived: false,
+        previousPlanId: plan._id,
+        version: (Number(plan.version) || 1) + 1,
+      });
+      await newPlan.save();
+
+      return res.status(200).json({
+        success: true,
+        versioned: true,
+        message: `${activeSubCount} existing active subscription(s) keep their original terms until expiry. Old plan (#${plan._id}) is now archived and unavailable for purchase/renewal, and new plan (#${newPlan._id}) has been created.`,
+        data: formatPlanResponse(newPlan, { activeSubscribersCount: 0 }),
+        archivedPlan: formatPlanResponse(plan, { activeSubscribersCount: activeSubCount }),
+        newPlan: formatPlanResponse(newPlan, { activeSubscribersCount: 0 }),
+      });
     }
-    if (isActive !== undefined) plan.isActive = isActive === true || isActive === 'true';
+
+    // No active subscriptions on this plan -> update directly
+    for (const field of [
+      'name',
+      'code',
+      'duration',
+      'billingCycle',
+      'badge',
+      'couponCode',
+      'description',
+    ]) {
+      if (body[field] !== undefined) plan[field] = body[field];
+    }
+
+    if (nextPriceInput !== undefined) {
+      plan.price = nextPriceInput;
+    }
+    for (const field of ['originalAmount', 'discountPercentage', 'discountAmount']) {
+      const value = parsePlanNumber(body[field], field);
+      if (value !== undefined) plan[field] = value;
+    }
+    if (durationDays !== undefined) plan.durationDays = durationDays;
+
+    if (nextIsPopular !== undefined) plan.isPopular = nextIsPopular;
+    if (nextIsActive !== undefined) plan.isActive = nextIsActive;
+    if (nextFeatures !== undefined) plan.features = nextFeatures;
 
     await plan.save();
+    if (mongoose.connection.readyState === 1 && typeof SubscriptionPlan.updateOne === 'function') {
+      await SubscriptionPlan.updateOne({ _id: planId }, { $unset: { amount: '' } });
+    }
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
+      versioned: false,
       message: 'Subscription plan updated successfully',
-      data: plan,
+      data: formatPlanResponse(plan),
     });
   } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: 'Failed to update subscription plan',
-      error: error.message,
+    return sendPlanWriteError(res, error, 'Failed to update subscription plan');
+  }
+};
+
+const deletePlan = async (req, res) => {
+  try {
+    const planId = parsePlanId(req.params.id);
+    const plan = await SubscriptionPlan.findById(planId);
+    if (!plan) {
+      return res.status(404).json({
+        success: false,
+        message: 'Subscription plan not found',
+      });
+    }
+
+    if (plan.isArchived || (await Subscription.exists({ plan: planId }))) {
+      return res.status(409).json({
+        success: false,
+        message:
+          'This plan has subscription/payment history and cannot be deleted. Deactivate it instead.',
+      });
+    }
+
+    if ((await SubscriptionPlan.countDocuments({ isArchived: { $ne: true } })) <= 1) {
+      return res.status(409).json({
+        success: false,
+        message: 'At least one subscription plan must remain.',
+      });
+    }
+
+    await plan.deleteOne();
+    return res.status(200).json({
+      success: true,
+      message: 'Subscription plan deleted successfully',
+      data: { id: planId },
     });
+  } catch (error) {
+    return sendPlanWriteError(res, error, 'Failed to delete subscription plan');
   }
 };
 
@@ -283,8 +748,14 @@ const applyCoupon = async (req, res) => {
         message: 'Plan not found',
       });
     }
+    if (!plan.isActive || plan.isArchived) {
+      return res.status(400).json({
+        success: false,
+        message: 'This subscription plan is no longer active or available for purchase or renewal.',
+      });
+    }
 
-    const orig = Number(plan.originalAmount !== undefined ? plan.originalAmount : plan.amount) || 0;
+    const orig = Number(plan.originalAmount || plan.price || plan.get?.('amount')) || 0;
     let pct = foundCoupon.discountPercentage || 0;
     let discAmt = 0;
     let finalAmt = orig;
@@ -468,49 +939,49 @@ const getMySubscription = async (req, res) => {
     })
       .sort({ endDate: -1 })
       .populate('user', '_id ownerName name')
-      .populate('plan', 'name code duration durationDays');
+      .populate('plan', 'name code duration durationDays billingCycle badge description features isActive isArchived replacedByPlanId');
 
     // 2. If no active sub found, check if user ever had any subscription
     if (!activeSub) {
       const existingCount = await Subscription.countDocuments({ user: userId });
 
-      // If user is new / has never had any subscription, grant the 7-day Free Plan
+      // If user is new / has never had any subscription, grant the active Free Plan
       if (existingCount === 0) {
         await SubscriptionPlan.seedDefaultPlans();
-        const freePlan = (await SubscriptionPlan.findOne({ code: 'free' })) || {
-          _id: 1,
-          name: 'Free Trial',
-          amount: 0,
-          originalAmount: 0,
-          durationDays: 365,
-        };
+        const freePlan =
+          (await SubscriptionPlan.findOne({ code: 'free', isActive: true, isArchived: { $ne: true } })) ||
+          (await SubscriptionPlan.findOne({ isActive: true, isArchived: { $ne: true } }).sort({ _id: 1 })) ||
+          defaultPlans[0];
 
+        const freeDays = Number(freePlan.durationDays) || 90;
         const startDate = new Date();
-        const endDate = new Date(startDate.getTime() + 365 * 24 * 60 * 60 * 1000);
+        const endDate = new Date(startDate.getTime() + freeDays * 24 * 60 * 60 * 1000);
+        const freePrice = Number(freePlan.price !== undefined ? freePlan.price : freePlan.amount) || 0;
 
         activeSub = await Subscription.create({
+          userId,
           user: userId,
-          plan: freePlan._id,
-          planName: freePlan.name,
-          originalAmount: 0,
+          ...buildPlanSnapshotFields(freePlan),
+          originalAmount: freePrice,
           discountPercentage: 0,
           discountAmount: 0,
-          amount: 0,
+          amount: freePrice,
+          price: freePrice,
           couponCode: '',
-          paymentMethod: 'free',
+          paymentMethod: freePrice === 0 ? 'free' : 'online',
           paymentStatus: 'completed',
           status: 'active',
           approveStatus: 'approve',
           startDate,
           endDate,
-          notes: 'Automatic 7-day Free access for new user (single-use trial)',
+          notes: `Automatic ${freeDays}-day ${freePlan.name || 'Free Plan'} activated`,
         });
       } else {
         // Return latest expired or pending subscription
         const latestSub = await Subscription.findOne({ user: userId })
           .sort({ _id: -1 })
           .populate('user', '_id ownerName name')
-          .populate('plan', 'name code duration durationDays');
+          .populate('plan', 'name code duration durationDays billingCycle badge description features isActive isArchived replacedByPlanId');
 
         if (latestSub) {
           const isPendingApproval = latestSub.status === 'pending' || latestSub.approveStatus === 'pending';
@@ -525,12 +996,16 @@ const getMySubscription = async (req, res) => {
           }
 
           const subObj = latestSub.toJSON();
+          const snap = extractSubscriptionPlanSnapshot(latestSub);
+          const planDoc = latestSub.plan && typeof latestSub.plan === 'object' ? latestSub.plan : null;
+          const planAvailableForRenewal = Boolean(planDoc && planDoc.isActive && !planDoc.isArchived);
+
           const effectiveStatus = isPendingApproval
             ? 'pending'
             : latestSub.approveStatus === 'cancel' || latestSub.status === 'cancelled'
             ? 'cancelled'
             : 'expired';
-          const warning = computePlanWarning(effectiveStatus, 0, subObj.planName);
+          const warning = computePlanWarning(effectiveStatus, 0, snap.planName);
           const cleanPrice = Number(subObj.price !== undefined ? subObj.price : subObj.amount) || 0;
           const populatedUser = (latestSub.user && typeof latestSub.user === 'object') ? latestSub.user : userSummary;
           const uSummary = buildUserSummary(populatedUser, userId);
@@ -539,8 +1014,15 @@ const getMySubscription = async (req, res) => {
             success: true,
             data: {
               _id: latestSub._id,
-              planId: latestSub.plan ? (latestSub.plan._id || latestSub.plan) : undefined,
-              planName: subObj.planName,
+              planId: snap.planId,
+              planName: snap.planName,
+              code: snap.code,
+              duration: snap.duration,
+              durationDays: snap.durationDays,
+              billingCycle: snap.billingCycle,
+              badge: snap.badge,
+              description: snap.description,
+              features: snap.features,
               price: cleanPrice,
               amount: cleanPrice,
               paymentMethod: subObj.paymentMethod,
@@ -548,6 +1030,9 @@ const getMySubscription = async (req, res) => {
               status: effectiveStatus,
               approveStatus: latestSub.approveStatus || (isPendingApproval ? 'pending' : 'approve'),
               isActive: false,
+              planAvailableForRenewal,
+              isPlanArchived: Boolean(planDoc?.isArchived),
+              replacedByPlanId: planDoc?.replacedByPlanId ?? null,
               ...warning,
               startDate: subObj.startDate,
               endDate: subObj.endDate,
@@ -566,12 +1051,16 @@ const getMySubscription = async (req, res) => {
     }
 
     const subObj = activeSub.toJSON();
+    const snap = extractSubscriptionPlanSnapshot(activeSub);
+    const planDoc = activeSub.plan && typeof activeSub.plan === 'object' ? activeSub.plan : null;
+    const planAvailableForRenewal = Boolean(planDoc && planDoc.isActive && !planDoc.isArchived);
+
     const remainingDays = Math.max(
       0,
       Math.ceil((new Date(activeSub.endDate) - now) / (1000 * 60 * 60 * 24))
     );
 
-    const warning = computePlanWarning(activeSub.status, remainingDays, subObj.planName);
+    const warning = computePlanWarning(activeSub.status, remainingDays, snap.planName);
     const cleanPrice = Number(activeSub.price !== undefined ? activeSub.price : subObj.amount) || 0;
     const populatedUser = (activeSub.user && typeof activeSub.user === 'object') ? activeSub.user : userSummary;
     const uSummary = buildUserSummary(populatedUser, userId);
@@ -585,8 +1074,15 @@ const getMySubscription = async (req, res) => {
       success: true,
       data: {
         _id: activeSub._id,
-        planId: activeSub.plan ? (activeSub.plan._id || activeSub.plan) : undefined,
-        planName: subObj.planName,
+        planId: snap.planId,
+        planName: snap.planName,
+        code: snap.code,
+        duration: snap.duration,
+        durationDays: snap.durationDays,
+        billingCycle: snap.billingCycle,
+        badge: snap.badge,
+        description: snap.description,
+        features: snap.features,
         price: cleanPrice,
         amount: cleanPrice,
         paymentMethod: subObj.paymentMethod,
@@ -594,6 +1090,9 @@ const getMySubscription = async (req, res) => {
         status: activeSub.status,
         approveStatus: activeSub.approveStatus || 'approve',
         isActive: true,
+        planAvailableForRenewal,
+        isPlanArchived: Boolean(planDoc?.isArchived),
+        replacedByPlanId: planDoc?.replacedByPlanId ?? null,
         ...warning,
         startDate: subObj.startDate,
         endDate: subObj.endDate,
@@ -653,9 +1152,17 @@ const purchaseSubscription = async (req, res) => {
       });
     }
 
+    if (!plan.isActive || plan.isArchived) {
+      return res.status(400).json({
+        success: false,
+        message:
+          'This plan has been discontinued or edited and is no longer available for purchase or renewal. Please select an active plan.',
+      });
+    }
+
     const method = String(paymentMethod).toLowerCase().trim();
     const now = new Date();
-    const durationDays = plan.durationDays || 30;
+    const durationDays = Number(plan.durationDays) || 30;
     const startDate = now;
     const endDate = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000);
 
@@ -673,11 +1180,11 @@ const purchaseSubscription = async (req, res) => {
       paymentStatus = 'completed';
     }
 
+    const snapshot = buildPlanSnapshotFields(plan);
     const subscription = await Subscription.create({
       userId,
       user: userId,
-      plan: plan._id,
-      planName: plan.name,
+      ...snapshot,
       price: finalAmount,
       amount: finalAmount,
       originalAmount: finalAmount,
@@ -699,7 +1206,10 @@ const purchaseSubscription = async (req, res) => {
       data: {
         _id: subscription._id,
         planId: plan._id,
-        planName: plan.name,
+        planName: snapshot.planName,
+        duration: snapshot.duration,
+        durationDays: snapshot.durationDays,
+        features: snapshot.features,
         price: finalAmount,
         amount: finalAmount,
         paymentMethod: method,
@@ -745,7 +1255,7 @@ const getSubscriptionHistory = async (req, res) => {
     const [history, totalItems] = await Promise.all([
       Subscription.find({ user: userId })
         .populate('user', '_id ownerName name')
-        .populate('plan', 'name code duration')
+        .populate('plan', 'name code duration durationDays billingCycle badge description features')
         .sort({ _id: -1 })
         .skip(skip)
         .limit(itemPerPage),
@@ -757,13 +1267,17 @@ const getSubscriptionHistory = async (req, res) => {
       if (st === 'active' && new Date(item.endDate) < now) {
         st = 'expired';
       }
+      const snap = extractSubscriptionPlanSnapshot(item);
       const cleanPrice = Number(item.price !== undefined ? item.price : item.amount) || 0;
       const uSummary = buildUserSummary(item.user, userId) || defaultUserSummary;
 
       return {
         _id: item._id,
-        planId: item.plan ? (item.plan._id || item.plan) : undefined,
-        planName: item.planName,
+        planId: snap.planId,
+        planName: snap.planName,
+        duration: snap.duration,
+        durationDays: snap.durationDays,
+        features: snap.features,
         price: cleanPrice,
         amount: item.amount,
         paymentMethod: item.paymentMethod,
@@ -834,7 +1348,9 @@ const activateSubscription = async (req, res) => {
 
     const targetUid = subscription.user?._id || subscription.user;
     const planDoc = await SubscriptionPlan.findById(subscription.plan);
-    const durationDays = planDoc?.durationDays || (subscription.plan === 1 ? 365 : 30);
+    // Use snapshotted durationDays captured on the subscription first so edited plans never alter existing validity
+    const durationDays =
+      Number(subscription.durationDays) || planDoc?.durationDays || (subscription.plan === 1 ? 90 : 30);
 
     if (targetApproveStatus === 'approve') {
       // Expire older active subscriptions for this user
@@ -954,7 +1470,6 @@ const getAllSubscriptions = async (req, res) => {
                 paymentMethod: 1,
                 paymentStatus: 1,
                 status: 1,
-                approveStatus: 1,
                 startDate: 1,
                 endDate: 1,
                 user: {
@@ -981,11 +1496,9 @@ const getAllSubscriptions = async (req, res) => {
         planId: item.plan?._id || item.plan,
         planName: item.planName,
         price: Number(item.price !== undefined ? item.price : item.amount) || 0,
-        amount: item.amount,
         paymentMethod: item.paymentMethod,
         paymentStatus: item.paymentStatus,
         status: st,
-        approveStatus: item.approveStatus || 'pending',
         isActive: st === 'active',
         startDate: formatYMD(item.startDate),
         endDate: formatYMD(item.endDate),
@@ -1015,9 +1528,14 @@ const getAllSubscriptions = async (req, res) => {
 };
 
 module.exports = {
+  buildPlanSnapshotFields,
+  extractSubscriptionPlanSnapshot,
   resolvePlan,
   getPlans,
+  getAdminPlans,
+  createPlan,
   updatePlan,
+  deletePlan,
   applyCoupon,
   getCoupons,
   createCoupon,

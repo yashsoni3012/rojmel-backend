@@ -79,7 +79,7 @@ const userSchema = new mongoose.Schema(
     },
     currentPlan: {
       type: String,
-      default: 'Free Trial',
+      default: 'Free Plan',
     },
     paymentStatus: {
       type: String,
@@ -105,7 +105,7 @@ const userSchema = new mongoose.Schema(
           ret.username = ret.name || ret.ownerName || '';
         }
         if (ret.planId === undefined) ret.planId = 1;
-        if (!ret.currentPlan) ret.currentPlan = 'Free Trial';
+        if (!ret.currentPlan) ret.currentPlan = 'Free Plan';
         if (!ret.paymentStatus) ret.paymentStatus = 'completed';
         if (!ret.approveStatus) ret.approveStatus = 'pending';
         if (ret.createdAt) ret.createdAt = formatDate(ret.createdAt);
@@ -120,7 +120,7 @@ const userSchema = new mongoose.Schema(
           ret.username = ret.name || ret.ownerName || '';
         }
         if (ret.planId === undefined) ret.planId = 1;
-        if (!ret.currentPlan) ret.currentPlan = 'Free Trial';
+        if (!ret.currentPlan) ret.currentPlan = 'Free Plan';
         if (!ret.paymentStatus) ret.paymentStatus = 'completed';
         if (!ret.approveStatus) ret.approveStatus = 'pending';
         if (ret.createdAt) ret.createdAt = formatDate(ret.createdAt);

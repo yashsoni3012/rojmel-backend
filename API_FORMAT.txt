@@ -1595,9 +1595,9 @@ Success Response (200 OK):
 8. SUBSCRIPTION APIs (/api/subscription)
 ================================================================================
 
-[8.1] GET ALL SUBSCRIPTION PLANS (1 Free Trial + 3 Paid Plans)
+[8.1] GET ACTIVE SUBSCRIPTION PLANS
 Endpoint : GET /api/subscription/plans   (Public / Protected)
-Description: Returns the 4 simplified plans with clean pricing:
+Description: Returns active plans. The default catalog includes:
   1. Free Trial: 7 Days (₹0 - can be applied only once per user)
   2. Monthly   : 1 Month (₹69)
   3. 3 Months  : 3 Months (₹199)
@@ -1711,6 +1711,28 @@ Success Response (200 OK):
     }
   ]
 }
+
+
+[ADMIN] SUBSCRIPTION PLAN MANAGEMENT (Super Admin)
+All endpoints below require the Super Admin authorization token.
+
+GET /api/subscription/plans/admin
+  Returns all plans, including inactive plans.
+
+POST /api/subscription/plans
+  Creates a plan and assigns the next available numeric ID.
+  Required fields: name, code, amount (or price), duration, durationDays.
+  Optional fields: originalAmount, discountPercentage, discountAmount,
+  billingCycle, badge, isPopular, couponCode, description, features, isActive.
+  Returns 201 on success. Plan codes must be unique.
+
+PATCH /api/subscription/plans/:id
+PUT   /api/subscription/plans/:id
+  Updates the supplied plan fields.
+
+DELETE /api/subscription/plans/:id
+  Deletes a plan only when no subscriptions reference it and at least one
+  other plan remains. Returns 409 when deletion is blocked.
 
 
 [8.2] VALIDATE / APPLY COUPON
