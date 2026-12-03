@@ -15,6 +15,10 @@ const {
   approveUserById,
   deleteUserById,
 } = require('../controllers/adminController');
+const {
+  getSubscriptionRevenueReport,
+  getTopPerformingVendorsReport,
+} = require('../controllers/adminReportController');
 const { changePassword } = require('../controllers/authController');
 const { requireSuperAdmin } = require('../middleware/authMiddleware');
 const {
@@ -99,5 +103,9 @@ router.route('/profile')
 router.route('/change-password')
   .patch(requireSuperAdmin, changePassword)
   .post(requireSuperAdmin, changePassword);
+
+// Super Admin Reports
+router.get('/reports/subscription-revenue', requireSuperAdmin, getSubscriptionRevenueReport);
+router.get('/reports/top-performing-vendors', requireSuperAdmin, getTopPerformingVendorsReport);
 
 module.exports = router;

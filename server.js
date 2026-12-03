@@ -132,6 +132,10 @@ const apiEndpointsHandler = (req, res) => {
       updateProfile: '/api/admin/profile',
       changePassword: '/api/admin/change-password',
     },
+    reports: {
+      subscriptionRevenue: '/api/admin/reports/subscription-revenue',
+      topPerformingVendors: '/api/admin/reports/top-performing-vendors',
+    },
     userRoutes: {
       categories: '/api/categories',
       incomes: '/api/incomes',
