@@ -13,12 +13,19 @@ const sendEmail = require('../utils/sendEmail');
 const { resetLoginEmailLimit } = require('../middleware/authRateLimit.middleware');
 const { setCachedEmailExists, invalidateCachedEmail } = require('../config/redis');
 
-const getAdminCookieOptions = (isClearing = false) => {
-  const isProduction = process.env.NODE_ENV === 'production';
+const getAdminCookieOptions = (isClearing = false, req = null) => {
+  const isHttps =
+    process.env.NODE_ENV === 'production' ||
+    Boolean(
+      req?.secure ||
+      String(req?.headers?.['x-forwarded-proto'] || '')
+        .toLowerCase()
+        .includes('https')
+    );
   const options = {
     httpOnly: true,
-    secure: isProduction,
-    sameSite: isProduction ? 'none' : 'lax',
+    secure: isHttps,
+    sameSite: isHttps ? 'none' : 'lax',
     path: '/',
   };
   if (process.env.COOKIE_DOMAIN) {
@@ -460,12 +467,13 @@ const adminLogin = async (req, res) => {
     await resetLoginEmailLimit(normalizedEmail);
 
     const token = generateToken(user._id, 'super_admin');
-    res.clearCookie('adminToken', getAdminCookieOptions(true));
-    res.cookie('adminToken', token, getAdminCookieOptions(false));
+    res.clearCookie('adminToken', getAdminCookieOptions(true, req));
+    res.cookie('adminToken', token, getAdminCookieOptions(false, req));
 
     return res.status(200).json({
       success: true,
       message: 'Super Admin logged in successfully',
+      token,
       data: formatAdminProfile(user),
     });
   } catch (error) {
@@ -485,7 +493,7 @@ const adminLogout = (req, res) => {
   if (token) {
     blacklistToken(token);
   }
-  const clearOptions = getAdminCookieOptions(true);
+  const clearOptions = getAdminCookieOptions(true, req);
   res.clearCookie('adminToken', clearOptions);
   res.cookie('adminToken', '', clearOptions);
 

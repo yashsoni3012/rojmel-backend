@@ -28,12 +28,19 @@ const formatYMD = (date) => {
   return `${year}-${month}-${day}`;
 };
 
-const getCookieOptions = (isClearing = false) => {
-  const isProduction = process.env.NODE_ENV === 'production';
+const getCookieOptions = (isClearing = false, req = null) => {
+  const isHttps =
+    process.env.NODE_ENV === 'production' ||
+    Boolean(
+      req?.secure ||
+      String(req?.headers?.['x-forwarded-proto'] || '')
+        .toLowerCase()
+        .includes('https')
+    );
   const options = {
     httpOnly: true, // Prevents client-side script from accessing token (XSS protection)
-    secure: isProduction, // HTTPS only in production
-    sameSite: isProduction ? 'none' : 'lax', // 'none' for cross-site in production, 'lax' for local dev
+    secure: isHttps, // HTTPS only when in production or behind HTTPS proxy
+    sameSite: isHttps ? 'none' : 'lax', // 'none' for cross-site HTTPS, 'lax' for local HTTP
     path: '/', // Cookie accessible across all routes
   };
 
@@ -56,8 +63,8 @@ const sendTokenResponse = (user, statusCode, res, message, extraData = {}) => {
   const token = generateToken(user._id, user.role || 'admin');
 
   // Clear any previous session cookie first to prevent stale token carry-over
-  res.clearCookie('token', getCookieOptions(true));
-  res.cookie('token', token, getCookieOptions(false));
+  res.clearCookie('token', getCookieOptions(true, res.req));
+  res.cookie('token', token, getCookieOptions(false, res.req));
 
   res.status(statusCode).json({
     success: true,

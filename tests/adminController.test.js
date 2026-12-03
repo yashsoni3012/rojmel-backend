@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const User = require('../models/User');
 const Subscription = require('../models/Subscription');
-const { getUserById } = require('../controllers/adminController');
+const { getUserById, adminLogin } = require('../controllers/adminController');
 
 const createResponse = () => ({
   statusCode: null,
@@ -82,5 +82,55 @@ test('getUserById omits subscription features', async () => {
   } finally {
     User.findById = originalFindById;
     Subscription.findOne = originalFindOne;
+  }
+});
+
+test('adminLogin returns token and sets SameSite=None Secure cookie behind HTTPS proxy', async () => {
+  const originalFindOne = User.findOne;
+  const cookieCalls = [];
+
+  User.findOne = () => ({
+    select: async () => ({
+      _id: 1,
+      ownerName: 'Super Admin',
+      email: 'rojmelsupport@gmail.com',
+      role: 'super_admin',
+      matchPassword: async () => true,
+    }),
+  });
+
+  try {
+    const res = {
+      statusCode: null,
+      body: null,
+      clearCookie() {},
+      cookie(name, value, options) {
+        cookieCalls.push({ name, value, options });
+      },
+      status(code) {
+        this.statusCode = code;
+        return this;
+      },
+      json(body) {
+        this.body = body;
+        return this;
+      },
+    };
+
+    await adminLogin(
+      {
+        headers: { 'x-forwarded-proto': 'https' },
+        body: { email: 'rojmelsupport@gmail.com', password: 'secret' },
+      },
+      res
+    );
+
+    assert.equal(res.statusCode, 200);
+    assert.ok(typeof res.body.token === 'string' && res.body.token.length > 10);
+    assert.equal(cookieCalls[0].name, 'adminToken');
+    assert.equal(cookieCalls[0].options.secure, true);
+    assert.equal(cookieCalls[0].options.sameSite, 'none');
+  } finally {
+    User.findOne = originalFindOne;
   }
 });
