@@ -19,6 +19,12 @@ const {
   getSubscriptionRevenueReport,
   getTopPerformingVendorsReport,
 } = require('../controllers/adminReportController');
+const {
+  createAdminAnnouncement,
+  getAdminAnnouncements,
+  getAdminAnnouncementById,
+  deleteAdminAnnouncement,
+} = require('../controllers/adminAnnouncementController');
 const { changePassword } = require('../controllers/authController');
 const { requireSuperAdmin } = require('../middleware/authMiddleware');
 const {
@@ -107,5 +113,22 @@ router.route('/change-password')
 // Super Admin Reports
 router.get('/reports/subscription-revenue', requireSuperAdmin, getSubscriptionRevenueReport);
 router.get('/reports/top-performing-vendors', requireSuperAdmin, getTopPerformingVendorsReport);
+
+// Super Admin Announcements
+router.route('/announcement')
+  .get(requireSuperAdmin, getAdminAnnouncements)
+  .post(requireSuperAdmin, createAdminAnnouncement);
+
+router.route('/announcement/:id')
+  .get(requireSuperAdmin, getAdminAnnouncementById)
+  .delete(requireSuperAdmin, deleteAdminAnnouncement);
+
+router.route('/announcements')
+  .get(requireSuperAdmin, getAdminAnnouncements)
+  .post(requireSuperAdmin, createAdminAnnouncement);
+
+router.route('/announcements/:id')
+  .get(requireSuperAdmin, getAdminAnnouncementById)
+  .delete(requireSuperAdmin, deleteAdminAnnouncement);
 
 module.exports = router;

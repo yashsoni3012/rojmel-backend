@@ -16,11 +16,19 @@ const dayByDayRoutes = require('./routes/dayByDayRoutes');
 const authRoutes = require('./routes/authRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 const contactUsRoutes = require('./routes/contactUsRoutes');
+const notificationRoutes = require('./routes/notificationRoutes');
 const { notFound, errorHandler } = require('./middleware/errorHandler');
+const { requireSuperAdmin } = require('./middleware/authMiddleware');
+const {
+  createAdminAnnouncement,
+  getAdminAnnouncements,
+  getAdminAnnouncementById,
+  deleteAdminAnnouncement,
+} = require('./controllers/adminAnnouncementController');
 const { formatDatesRecursively } = require('./utils/dateHelper');
 
-// Load environment variables
-dotenv.config();
+// Load environment variables regardless of current working directory
+dotenv.config({ path: path.join(__dirname, '.env') });
 
 // Connect to Database
 const dbConnection = connectDB();
@@ -126,6 +134,9 @@ const apiEndpointsHandler = (req, res) => {
       deleteUserById: '/api/admin/all-users/:id',
       getAllVendors: '/api/admin/vendors',
       getVendorById: '/api/admin/vendors/:id',
+      createAnnouncement: '/api/admin/announcement',
+      getAnnouncements: '/api/admin/announcement',
+      deleteAnnouncement: '/api/admin/announcement/:id',
     },
     adminSubscriptionApis: {
       getAllSubscriptions: '/api/subscription/all',
@@ -158,6 +169,8 @@ const apiEndpointsHandler = (req, res) => {
       dayByDayStats: '/api/day-by-day/stats/summary',
       contactUs: '/api/contact-us',
       contactUsBusinessTypes: '/api/contact-us/business-types',
+      notifications: '/api/notifications',
+      notificationsUnreadCount: '/api/notifications/unread-count',
     },
   });
 };
@@ -169,6 +182,18 @@ app.get('/api', apiEndpointsHandler);
 // API Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/admin', adminRoutes);
+app.route('/admin/announcement')
+  .get(requireSuperAdmin, getAdminAnnouncements)
+  .post(requireSuperAdmin, createAdminAnnouncement);
+app.route('/admin/announcement/:id')
+  .get(requireSuperAdmin, getAdminAnnouncementById)
+  .delete(requireSuperAdmin, deleteAdminAnnouncement);
+app.route('/admin/announcements')
+  .get(requireSuperAdmin, getAdminAnnouncements)
+  .post(requireSuperAdmin, createAdminAnnouncement);
+app.route('/admin/announcements/:id')
+  .get(requireSuperAdmin, getAdminAnnouncementById)
+  .delete(requireSuperAdmin, deleteAdminAnnouncement);
 app.use('/api/users', adminRoutes);
 app.use('/api/vendors', adminRoutes);
 app.use('/api/categories', categoryRoutes);
@@ -182,6 +207,8 @@ app.use('/api/subscription', subscriptionRoutes);
 app.use('/api/subscriptions', subscriptionRoutes);
 app.use('/api/day-by-day', dayByDayRoutes);
 app.use('/api/daybyday', dayByDayRoutes);
+app.use('/api/notifications', notificationRoutes);
+app.use('/api/announcements', notificationRoutes);
 app.use('/api/contact-us', contactUsRoutes);
 app.use('/contact-us', contactUsRoutes);
 app.use('/api/contact', contactUsRoutes);

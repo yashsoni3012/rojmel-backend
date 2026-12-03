@@ -276,6 +276,10 @@ const getAllUsers = async (req, res) => {
       }
     }
 
+    if (String(req.query.excludeSuperAdmin || '').toLowerCase() === 'true' && !query.role) {
+      query.role = { $ne: 'super_admin' };
+    }
+
     if (planId !== undefined && planId !== '') {
       query.planId = Number(planId);
     }
@@ -309,6 +313,8 @@ const getAllUsers = async (req, res) => {
     // Return clean summary list format
     const formattedUsers = users.map((u) => ({
       _id: u._id,
+      role: u.role || 'vendor',
+      username: u.username || '',
       ownerName: u.ownerName || u.name || '',
       shopName: u.shopName || '',
       email: u.email,

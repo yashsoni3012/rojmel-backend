@@ -32,6 +32,9 @@ Success Response (200 OK):
     "getProfile": "/api/admin/profile",
     "updateProfile": "/api/admin/profile"
   },
+  "adminRoutes": {
+    "createAnnouncement": "/api/admin/announcement"
+  },
   "userRoutes": {
     "categories": "/api/categories",
     "incomes": "/api/incomes",
@@ -424,7 +427,53 @@ Unauthorized Response (401 Unauthorized - when cookie removed or missing):
 }
 
 
-[2.3] GET ALL USERS / VENDORS (HIGH SECURITY - SUPER ADMIN ONLY)
+[2.3] ADMIN ANNOUNCEMENTS (SUPER ADMIN ONLY)
+Endpoints: POST /api/admin/announcement   (Aliases: /admin/announcement, /api/admin/announcements, /admin/announcements)
+           GET  /api/admin/announcement   (List announcements with recipient user objects)
+           GET  /api/admin/announcement/:id
+           DELETE /api/admin/announcement/:id
+Access   : Private (Requires a Super Admin token)
+Headers  : Content-Type: application/json
+           Authorization: Bearer <SUPER_ADMIN_TOKEN>
+
+Request body for all vendors:
+{
+  "title": "Important update",
+  "message": "Announcement details",
+  "target": "all"
+}
+
+Request body for selected vendors (one or more numeric user IDs via userIds or users):
+{
+  "title": "Important update",
+  "message": "Announcement details",
+  "target": "selected",
+  "userIds": [4, 9]
+}
+
+Success Response (201 Created):
+{
+  "success": true,
+  "message": "Announcement created successfully",
+  "data": {
+    "_id": 1,
+    "title": "Important update",
+    "message": "Announcement details",
+    "target": "selected",
+    "recipientCount": 2,
+    "users": [
+      { "id": 4, "username": "yash_store" },
+      { "id": 9, "username": "sanket_patel" }
+    ],
+    "createdAt": "03-12-2026 01:30 PM"
+  }
+}
+
+The announcement stores a snapshot of recipient IDs and `{ id, username }` objects.
+Super Admin IDs, invalid IDs, empty selected lists, and requests without an explicit target/user selection are rejected.
+
+--------------------------------------------------------------------------------
+[2.4] GET ALL USERS / VENDORS (HIGH SECURITY - SUPER ADMIN ONLY)
 Endpoint : GET /api/admin/users   (Aliases: /api/admin/vendors, /api/users, /api/vendors)
 Access   : Private (Requires logged-in user with role: "super_admin" or "admin")
 Headers  : Authorization: Bearer <SUPER_ADMIN_TOKEN> (or HttpOnly Cookie: token=<SUPER_ADMIN_TOKEN>)
@@ -543,7 +592,7 @@ Unauthorized Response (401 Unauthorized - when token is missing or user is not s
 }
 
 
-[2.4] GET SINGLE USER / VENDOR BY ID (HIGH SECURITY - SUPER ADMIN ONLY)
+[2.5] GET SINGLE USER / VENDOR BY ID (HIGH SECURITY - SUPER ADMIN ONLY)
 Endpoint : GET /api/admin/users/:id   (Aliases: /api/admin/vendors/:id, /api/users/:id, /api/vendors/:id)
 Access   : Private (Requires role: "super_admin")
 Headers  : Authorization: Bearer <SUPER_ADMIN_TOKEN> (or Cookie: token=<SUPER_ADMIN_TOKEN>)
