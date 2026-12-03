@@ -108,12 +108,17 @@ const apiEndpointsHandler = (req, res) => {
       changePassword: '/api/auth/change-password',
       profile: '/api/auth/profile',
     },
-    adminRoutes: {
+    adminAuth: {
       login: '/api/admin/login',
       logout: '/api/admin/logout',
       forgotPassword: '/api/admin/forgot-password',
       verifyResetToken: '/api/admin/reset-password/:token',
       resetPassword: '/api/admin/reset-password/:token',
+      getProfile: '/api/admin/profile',
+      updateProfile: '/api/admin/profile',
+      changePassword: '/api/admin/change-password',
+    },
+    adminRoutes: {
       getAllUsers: '/api/admin/all-users',
       getUserById: '/api/admin/all-users/:id',
       updateUserById: '/api/admin/all-users/:id',
@@ -121,6 +126,8 @@ const apiEndpointsHandler = (req, res) => {
       deleteUserById: '/api/admin/all-users/:id',
       getAllVendors: '/api/admin/vendors',
       getVendorById: '/api/admin/vendors/:id',
+    },
+    adminSubscriptionApis: {
       getAllSubscriptions: '/api/subscription/all',
       getAdminSubscriptionPlans: '/api/subscription/plans/admin',
       createSubscriptionPlan: '/api/subscription/plans',
@@ -128,11 +135,8 @@ const apiEndpointsHandler = (req, res) => {
       deleteSubscriptionPlan: '/api/subscription/plans/:id',
       approveSubscription: '/api/subscription/approve/:id',
       activateSubscription: '/api/subscription/activate/:id',
-      getProfile: '/api/admin/profile',
-      updateProfile: '/api/admin/profile',
-      changePassword: '/api/admin/change-password',
     },
-    reports: {
+    adminReports: {
       subscriptionRevenue: '/api/admin/reports/subscription-revenue',
       topPerformingVendors: '/api/admin/reports/top-performing-vendors',
     },
