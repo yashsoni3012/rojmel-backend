@@ -16,6 +16,13 @@ const isTokenBlacklisted = (token) => {
   return blacklistedTokens.has(token.trim());
 };
 
+const sanitizeToken = (val) => {
+  if (!val || typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  if (!trimmed || trimmed === 'null' || trimmed === 'undefined') return null;
+  return trimmed;
+};
+
 /**
  * Extracts JWT token from cookies, headers, or query
  */
@@ -24,14 +31,14 @@ const extractToken = (req) => {
 
   // 1. From cookieParser (req.cookies.token)
   if (req.cookies && req.cookies.token) {
-    token = req.cookies.token;
+    token = sanitizeToken(req.cookies.token);
   }
 
   // 2. From raw Cookie header fallback
   if (!token && req.headers && req.headers.cookie) {
     const match = req.headers.cookie.match(/(?:^|;\s*)token=([^;]+)/);
     if (match) {
-      token = decodeURIComponent(match[1]);
+      token = sanitizeToken(decodeURIComponent(match[1]));
     }
   }
 
@@ -39,65 +46,58 @@ const extractToken = (req) => {
   if (!token && req.headers && req.headers.authorization) {
     const authHeader = req.headers.authorization.trim();
     if (authHeader.startsWith('Bearer ')) {
-      token = authHeader.substring(7).trim();
+      token = sanitizeToken(authHeader.substring(7));
     } else if (!authHeader.includes(' ')) {
-      token = authHeader;
+      token = sanitizeToken(authHeader);
     }
   }
 
   // 4. From custom headers
   if (!token && req.headers) {
-    token = req.headers['x-auth-token'] || req.headers['token'] || null;
+    token = sanitizeToken(req.headers['x-auth-token'] || req.headers['token'] || null);
   }
 
-  if (!token || token === 'null' || token === 'undefined' || token === '') {
-    return null;
-  }
-
-  return token.trim();
+  return token;
 };
 
 /**
  * Extracts Super Admin JWT token:
- * Prioritizes dedicated `adminToken` cookie so vendor login/logout never overwrites Super Admin session,
- * then checks Authorization/custom headers, then falls back to `token` cookie.
+ * Prioritizes dedicated `adminToken` cookie and explicit `Authorization: Bearer` header
+ * so cross-origin sessions without 3rd-party cookies still authenticate reliably,
+ * then falls back to `token` cookie.
  */
 const extractAdminToken = (req) => {
   let token = null;
 
   if (req.cookies && req.cookies.adminToken) {
-    token = req.cookies.adminToken;
+    token = sanitizeToken(req.cookies.adminToken);
   }
 
   if (!token && req.headers && req.headers.cookie) {
     const match = req.headers.cookie.match(/(?:^|;\s*)adminToken=([^;]+)/);
     if (match) {
-      token = decodeURIComponent(match[1]);
+      token = sanitizeToken(decodeURIComponent(match[1]));
     }
   }
 
   if (!token && req.headers && req.headers.authorization) {
     const authHeader = req.headers.authorization.trim();
     if (authHeader.startsWith('Bearer ')) {
-      token = authHeader.substring(7).trim();
+      token = sanitizeToken(authHeader.substring(7));
     } else if (!authHeader.includes(' ')) {
-      token = authHeader;
+      token = sanitizeToken(authHeader);
     }
   }
 
   if (!token && req.headers) {
-    token = req.headers['x-auth-token'] || req.headers['token'] || null;
+    token = sanitizeToken(req.headers['x-auth-token'] || req.headers['token'] || null);
   }
 
   if (!token) {
     return extractToken(req);
   }
 
-  if (token === 'null' || token === 'undefined' || token === '') {
-    return null;
-  }
-
-  return token.trim();
+  return token;
 };
 
 const protect = async (req, res, next) => {

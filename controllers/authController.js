@@ -58,7 +58,7 @@ const getCookieOptions = (isClearing = false, req = null) => {
   return options;
 };
 
-// Helper to set secure HTTP-only cookie and send response WITHOUT exposing token in body
+// Helper to set secure HTTP-only cookie and return token for cross-origin Bearer header fallback
 const sendTokenResponse = (user, statusCode, res, message, extraData = {}) => {
   const token = generateToken(user._id, user.role || 'admin');
 
@@ -69,6 +69,7 @@ const sendTokenResponse = (user, statusCode, res, message, extraData = {}) => {
   res.status(statusCode).json({
     success: true,
     message,
+    token,
     data: {
       _id: user._id,
       userId: user._id,
@@ -775,12 +776,13 @@ const changePassword = async (req, res) => {
 
     // Refresh HttpOnly token cookie with new credentials
     const token = generateToken(user._id, user.role || 'admin');
-    res.clearCookie('token', getCookieOptions(true));
-    res.cookie('token', token, getCookieOptions(false));
+    res.clearCookie('token', getCookieOptions(true, req));
+    res.cookie('token', token, getCookieOptions(false, req));
 
     return res.status(200).json({
       success: true,
       message: 'Password changed successfully',
+      token,
     });
   } catch (error) {
     res.status(500).json({
@@ -800,7 +802,7 @@ const logoutUser = (req, res) => {
     blacklistToken(token);
   }
 
-  const clearOptions = getCookieOptions(true);
+  const clearOptions = getCookieOptions(true, req);
   res.clearCookie('token', clearOptions);
   res.cookie('token', '', clearOptions);
 
