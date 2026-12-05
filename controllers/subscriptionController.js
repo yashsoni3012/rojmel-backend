@@ -917,13 +917,22 @@ const buildUserSummary = (userData, fallbackId) => {
   };
 };
 
+const EXPIRED_SUBSCRIPTION_POPUP_MESSAGE =
+  'Your subscription plan is expired. Please purchase a plan to continue your Rojmel.';
+
 /**
  * Computes warning / overdue pop-up data for frontend modals
  */
-const computePlanWarning = (status, remainingDays, planName) => {
-  const isExpired = status === 'expired' || (status === 'active' && remainingDays === 0);
-  const expiryFlags = getSubscriptionExpiryFlags(status, remainingDays);
-  const isExpiringSoon = !isExpired && status === 'active' && remainingDays <= 2;
+const computePlanWarning = (status, remainingDays, planName, isAccountInactive = false) => {
+  const isExpired =
+    Boolean(isAccountInactive) ||
+    status === 'expired' ||
+    status === 'cancelled' ||
+    (status === 'active' && remainingDays === 0);
+  const effectiveRemainingDays = isAccountInactive ? 0 : remainingDays;
+  const effectiveStatus = isAccountInactive ? 'expired' : status;
+  const expiryFlags = getSubscriptionExpiryFlags(effectiveStatus, effectiveRemainingDays);
+  const isExpiringSoon = !isExpired && effectiveStatus === 'active' && effectiveRemainingDays <= 2;
   const isOverdue = isExpired;
   const showPopup = isExpired || isExpiringSoon;
 
@@ -934,15 +943,15 @@ const computePlanWarning = (status, remainingDays, planName) => {
   if (isExpired) {
     popupType = 'expired';
     popupTitle = 'Plan Expired';
-    popupMessage = `Your ${planName || 'subscription'} plan validity has expired. Please renew or upgrade your plan to continue using all features.`;
+    popupMessage = EXPIRED_SUBSCRIPTION_POPUP_MESSAGE;
   } else if (isExpiringSoon) {
     popupType = 'warning';
     popupTitle = 'Plan Expiring Soon';
-    popupMessage = `Your ${planName || 'subscription'} plan will overdue soon! Only ${remainingDays} day${remainingDays === 1 ? '' : 's'} remaining. Renew now to avoid any interruption.`;
+    popupMessage = `Your ${planName || 'subscription'} plan will overdue soon! Only ${effectiveRemainingDays} day${effectiveRemainingDays === 1 ? '' : 's'} remaining. Renew now to avoid any interruption.`;
   }
 
   return {
-    remainingDays,
+    remainingDays: effectiveRemainingDays,
     isExpiringSoon,
     ...expiryFlags,
     isExpired,
@@ -968,8 +977,9 @@ const getMySubscription = async (req, res) => {
     }
 
     const currentUser = await User.findById(userId)
-      .select('_id ownerName name')
+      .select('_id ownerName name isActive')
       .lean();
+    const isAccountInactive = currentUser?.isActive === false;
     const userSummary = buildUserSummary(currentUser, userId);
 
     const now = new Date();
@@ -988,8 +998,41 @@ const getMySubscription = async (req, res) => {
     if (!activeSub) {
       const existingCount = await Subscription.countDocuments({ user: userId });
 
-      // If user is new / has never had any subscription, grant the active Free Plan
+      // If user is new / has never had any subscription, grant the active Free Plan (unless deactivated)
       if (existingCount === 0) {
+        if (isAccountInactive) {
+          const warning = computePlanWarning('expired', 0, 'subscription', true);
+          return res.status(200).json({
+            success: true,
+            data: {
+              _id: null,
+              planId: null,
+              planName: 'No Active Plan',
+              code: '',
+              duration: '',
+              durationDays: 0,
+              billingCycle: '',
+              badge: '',
+              description: '',
+              price: 0,
+              amount: 0,
+              paymentMethod: '',
+              paymentStatus: 'pending',
+              status: 'expired',
+              isActive: false,
+              accountIsActive: false,
+              isReadOnly: true,
+              planAvailableForRenewal: false,
+              isPlanArchived: false,
+              replacedByPlanId: null,
+              ...warning,
+              startDate: null,
+              endDate: null,
+              user: userSummary,
+            },
+          });
+        }
+
         await SubscriptionPlan.seedDefaultPlans();
         const freePlan =
           await SubscriptionPlan.findOne({
@@ -1059,7 +1102,7 @@ const getMySubscription = async (req, res) => {
               : latestSub.status === 'cancelled'
               ? 'cancelled'
               : 'expired';
-          const warning = computePlanWarning(effectiveStatus, 0, snap.planName);
+          const warning = computePlanWarning(effectiveStatus, 0, snap.planName, isAccountInactive);
           const cleanPrice = Number(subObj.price !== undefined ? subObj.price : subObj.amount) || 0;
           const populatedUser = (latestSub.user && typeof latestSub.user === 'object') ? latestSub.user : userSummary;
           const uSummary = buildUserSummary(populatedUser, userId);
@@ -1080,8 +1123,10 @@ const getMySubscription = async (req, res) => {
               amount: cleanPrice,
               paymentMethod: subObj.paymentMethod,
               paymentStatus: latestSub.status === 'pending' ? subObj.paymentStatus : (effectiveStatus === 'cancelled' ? 'cancelled' : 'pending'),
-              status: effectiveStatus,
+              status: isAccountInactive ? 'expired' : effectiveStatus,
               isActive: false,
+              accountIsActive: !isAccountInactive,
+              isReadOnly: true,
               planAvailableForRenewal,
               isPlanArchived: Boolean(planDoc?.isArchived),
               replacedByPlanId: planDoc?.replacedByPlanId ?? null,
@@ -1107,12 +1152,19 @@ const getMySubscription = async (req, res) => {
     const planDoc = activeSub.plan && typeof activeSub.plan === 'object' ? activeSub.plan : null;
     const planAvailableForRenewal = Boolean(planDoc && planDoc.isActive && !planDoc.isArchived);
 
-    const remainingDays = Math.max(
-      0,
-      Math.ceil((new Date(activeSub.endDate) - now) / (1000 * 60 * 60 * 24))
-    );
+    const remainingDays = isAccountInactive
+      ? 0
+      : Math.max(
+          0,
+          Math.ceil((new Date(activeSub.endDate) - now) / (1000 * 60 * 60 * 24))
+        );
 
-    const warning = computePlanWarning(activeSub.status, remainingDays, snap.planName);
+    const warning = computePlanWarning(
+      activeSub.status,
+      remainingDays,
+      snap.planName,
+      isAccountInactive
+    );
     const cleanPrice = Number(activeSub.price !== undefined ? activeSub.price : subObj.amount) || 0;
     const populatedUser = (activeSub.user && typeof activeSub.user === 'object') ? activeSub.user : userSummary;
     const uSummary = buildUserSummary(populatedUser, userId);
@@ -1138,8 +1190,10 @@ const getMySubscription = async (req, res) => {
         amount: cleanPrice,
         paymentMethod: subObj.paymentMethod,
         paymentStatus: normalizedPayStatus,
-        status: activeSub.status,
-        isActive: true,
+        status: isAccountInactive ? 'expired' : activeSub.status,
+        isActive: !isAccountInactive,
+        accountIsActive: !isAccountInactive,
+        isReadOnly: isAccountInactive,
         planAvailableForRenewal,
         isPlanArchived: Boolean(planDoc?.isArchived),
         replacedByPlanId: planDoc?.replacedByPlanId ?? null,
@@ -1277,6 +1331,7 @@ const purchaseSubscription = async (req, res) => {
         planId: plan._id,
         currentPlan: plan.name,
         paymentStatus: 'completed',
+        isActive: true,
       });
     }
 
@@ -1491,6 +1546,7 @@ const activateSubscription = async (req, res) => {
           planId: subscription.plan,
           currentPlan: subscription.planName,
           paymentStatus: 'completed',
+          isActive: true,
         });
       }
     } else {
@@ -1649,6 +1705,8 @@ const getAllSubscriptions = async (req, res) => {
 };
 
 module.exports = {
+  EXPIRED_SUBSCRIPTION_POPUP_MESSAGE,
+  computePlanWarning,
   buildPlanSnapshotFields,
   extractSubscriptionPlanSnapshot,
   resolvePlan,

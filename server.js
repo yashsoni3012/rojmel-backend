@@ -17,6 +17,9 @@ const authRoutes = require('./routes/authRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 const contactUsRoutes = require('./routes/contactUsRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
+const ratingRoutes = require('./routes/ratingRoutes');
+const adminRatingRoutes = require('./routes/adminRatingRoutes');
+const publicRatingRoutes = require('./routes/publicRatingRoutes');
 const { notFound, errorHandler } = require('./middleware/errorHandler');
 const { requireSuperAdmin } = require('./middleware/authMiddleware');
 const {
@@ -137,6 +140,11 @@ const apiEndpointsHandler = (req, res) => {
       createAnnouncement: '/api/admin/announcement',
       getAnnouncements: '/api/admin/announcement',
       deleteAnnouncement: '/api/admin/announcement/:id',
+      ratingsOverview: '/api/admin/ratings/overview',
+      getAllRatings: '/api/admin/ratings',
+      getRatingById: '/api/admin/ratings/:id',
+      updateRatingStatus: '/api/admin/ratings/:id/status',
+      deleteRating: '/api/admin/ratings/:id',
     },
     adminSubscriptionApis: {
       getAllSubscriptions: '/api/subscription/all',
@@ -171,6 +179,12 @@ const apiEndpointsHandler = (req, res) => {
       contactUsBusinessTypes: '/api/contact-us/business-types',
       notifications: '/api/notifications',
       notificationsUnreadCount: '/api/notifications/unread-count',
+      submitRating: '/api/ratings',
+      myRating: '/api/ratings/my',
+    },
+    publicRoutes: {
+      publicRatingsOverview: '/api/public/ratings/overview',
+      publicRatings: '/api/public/ratings',
     },
   });
 };
@@ -181,6 +195,7 @@ app.get('/api', apiEndpointsHandler);
 
 // API Routes
 app.use('/api/auth', authRoutes);
+app.use('/api/admin/ratings', adminRatingRoutes);
 app.use('/api/admin', adminRoutes);
 app.route('/admin/announcement')
   .get(requireSuperAdmin, getAdminAnnouncements)
@@ -209,6 +224,8 @@ app.use('/api/day-by-day', dayByDayRoutes);
 app.use('/api/daybyday', dayByDayRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/announcements', notificationRoutes);
+app.use('/api/ratings', ratingRoutes);
+app.use('/api/public/ratings', publicRatingRoutes);
 app.use('/api/contact-us', contactUsRoutes);
 app.use('/contact-us', contactUsRoutes);
 app.use('/api/contact', contactUsRoutes);

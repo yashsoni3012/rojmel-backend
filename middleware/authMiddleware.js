@@ -126,14 +126,6 @@ const protect = async (req, res, next) => {
       });
     }
 
-    if (req.user.isActive === false) {
-      return res.status(403).json({
-        success: false,
-        code: 'ACCOUNT_INACTIVE',
-        message: 'Your account has been deactivated by Super Admin. Please contact support.',
-      });
-    }
-
     req.user.userId = req.user._id;
     req.userId = req.user._id;
     req.token = token;
@@ -215,6 +207,16 @@ const requireActiveSubscription = async (req, res, next) => {
       return next();
     }
 
+    if (req.user.isActive === false) {
+      return res.status(403).json({
+        success: false,
+        code: 'SUBSCRIPTION_REQUIRED',
+        isAccountInactive: true,
+        isReadOnly: true,
+        message: 'Your subscription plan is expired. Please purchase a plan first to continue your Rojmel.',
+      });
+    }
+
     const userId = req.user._id || req.user.userId;
     const now = new Date();
     const activeSub = await Subscription.findOne({
@@ -234,7 +236,8 @@ const requireActiveSubscription = async (req, res, next) => {
       return res.status(403).json({
         success: false,
         code: 'SUBSCRIPTION_REQUIRED',
-        message: 'Please purchase a plan first to access this feature.',
+        isReadOnly: true,
+        message: 'Your subscription plan is expired. Please purchase a plan first to continue your Rojmel.',
       });
     }
 
@@ -277,14 +280,6 @@ const protectCategoryRoute = async (req, res, next) => {
       return res.status(401).json({
         success: false,
         message: 'Authentication required',
-      });
-    }
-
-    if (user.isActive === false) {
-      return res.status(403).json({
-        success: false,
-        code: 'ACCOUNT_INACTIVE',
-        message: 'Your account has been deactivated by Super Admin. Please contact support.',
       });
     }
 

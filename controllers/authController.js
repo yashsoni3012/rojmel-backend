@@ -6,6 +6,8 @@ const {
 } = require('../models/SubscriptionPlan');
 const Subscription = require('../models/Subscription');
 const {
+  EXPIRED_SUBSCRIPTION_POPUP_MESSAGE,
+  computePlanWarning,
   buildPlanSnapshotFields,
   extractSubscriptionPlanSnapshot,
 } = require('./subscriptionController');
@@ -58,6 +60,133 @@ const getCookieOptions = (isClearing = false, req = null) => {
   return options;
 };
 
+const buildInactiveSubscriptionFallback = (user) => ({
+  planId: user?.planId ?? null,
+  planName: user?.currentPlan || 'No Active Plan',
+  status: 'expired',
+  isActive: false,
+  ...computePlanWarning('expired', 0, user?.currentPlan || 'subscription', true),
+});
+
+const resolveUserSubscriptionState = async (user, { syncUserAndExpired = false } = {}) => {
+  const isSuperAdmin = String(user?.role || '').toLowerCase().trim() === 'super_admin';
+  const isAccountInactive = !isSuperAdmin && user?.isActive === false;
+  let subscriptionData = null;
+
+  try {
+    const now = new Date();
+    if (syncUserAndExpired) {
+      await Subscription.updateMany(
+        { user: user._id, status: 'active', endDate: { $lt: now } },
+        { status: 'expired', paymentStatus: 'pending' }
+      );
+    }
+
+    const activeSub = await Subscription.findOne({
+      user: user._id,
+      status: 'active',
+      endDate: { $gte: now },
+    })
+      .sort({ endDate: -1 })
+      .populate('plan', 'code name duration durationDays billingCycle badge description features');
+
+    if (activeSub) {
+      if (syncUserAndExpired && user.paymentStatus !== 'completed') {
+        user.paymentStatus = 'completed';
+        await user.save();
+      }
+      const snap = extractSubscriptionPlanSnapshot(activeSub);
+      const remainingDays = isAccountInactive
+        ? 0
+        : Math.max(0, Math.ceil((new Date(activeSub.endDate) - now) / (1000 * 60 * 60 * 24)));
+      const warning = computePlanWarning(
+        activeSub.status,
+        remainingDays,
+        snap.planName,
+        isAccountInactive
+      );
+      subscriptionData = {
+        _id: activeSub._id,
+        planId: snap.planId,
+        planName: snap.planName,
+        code: snap.code,
+        price: Number(activeSub.price !== undefined ? activeSub.price : activeSub.amount) || 0,
+        amount: Number(activeSub.amount) || 0,
+        duration: snap.duration,
+        durationDays: snap.durationDays,
+        billingCycle: snap.billingCycle,
+        features: snap.features,
+        status: isAccountInactive ? 'expired' : activeSub.status,
+        isActive: !isAccountInactive,
+        paymentStatus: isAccountInactive ? activeSub.paymentStatus : 'completed',
+        paymentMethod: activeSub.paymentMethod,
+        startDate: formatYMD(activeSub.startDate),
+        endDate: formatYMD(activeSub.endDate),
+        ...warning,
+      };
+    } else {
+      const latestSub = await Subscription.findOne({ user: user._id })
+        .sort({ _id: -1 })
+        .populate('plan', 'code name duration durationDays billingCycle badge description features');
+
+      if (latestSub) {
+        if (syncUserAndExpired && user.paymentStatus !== 'pending') {
+          user.paymentStatus = 'pending';
+          await user.save();
+        }
+        const snap = extractSubscriptionPlanSnapshot(latestSub);
+        const warning = computePlanWarning('expired', 0, snap.planName, isAccountInactive);
+        subscriptionData = {
+          _id: latestSub._id,
+          planId: snap.planId,
+          planName: snap.planName,
+          code: snap.code,
+          price: Number(latestSub.price !== undefined ? latestSub.price : latestSub.amount) || 0,
+          amount: Number(latestSub.amount) || 0,
+          duration: snap.duration,
+          durationDays: snap.durationDays,
+          billingCycle: snap.billingCycle,
+          features: snap.features,
+          status: 'expired',
+          isActive: false,
+          paymentStatus: 'pending',
+          paymentMethod: latestSub.paymentMethod,
+          startDate: formatYMD(latestSub.startDate),
+          endDate: formatYMD(latestSub.endDate),
+          ...warning,
+        };
+      } else if (isAccountInactive) {
+        subscriptionData = buildInactiveSubscriptionFallback(user);
+      }
+    }
+  } catch (_) {
+    if (isAccountInactive) {
+      subscriptionData = buildInactiveSubscriptionFallback(user);
+    }
+  }
+
+  const isReadOnly = !isSuperAdmin && (isAccountInactive || !subscriptionData?.isActive);
+  const showPopup = !isSuperAdmin && Boolean(subscriptionData?.showPopup || isAccountInactive);
+  const popupType = !isSuperAdmin
+    ? subscriptionData?.popupType || (isAccountInactive ? 'expired' : null)
+    : null;
+  const popupTitle = !isSuperAdmin
+    ? subscriptionData?.popupTitle || (isAccountInactive ? 'Plan Expired' : null)
+    : null;
+  const popupMessage = !isSuperAdmin
+    ? subscriptionData?.popupMessage || (isAccountInactive ? EXPIRED_SUBSCRIPTION_POPUP_MESSAGE : null)
+    : null;
+
+  return {
+    subscription: subscriptionData,
+    isReadOnly,
+    showPopup,
+    popupType,
+    popupTitle,
+    popupMessage,
+  };
+};
+
 // Helper to set secure HTTP-only cookie and return token for cross-origin Bearer header fallback
 const sendTokenResponse = (user, statusCode, res, message, extraData = {}) => {
   const token = generateToken(user._id, user.role || 'admin');
@@ -88,6 +217,7 @@ const sendTokenResponse = (user, statusCode, res, message, extraData = {}) => {
       currentPlan: user.currentPlan || (extraData.subscription ? extraData.subscription.planName : 'Free Plan'),
       paymentStatus: user.paymentStatus || 'completed',
       isActive: user.isActive !== false,
+      isReadOnly: extraData.isReadOnly !== undefined ? extraData.isReadOnly : user.isActive === false,
       profileImage: user.profileImage || null,
       createdAt: formatDate(user.createdAt),
       updatedAt: formatDate(user.updatedAt),
@@ -348,6 +478,11 @@ const registerUser = async (req, res) => {
     });
 
     const subscriptionData = {
+      isReadOnly: false,
+      showPopup: false,
+      popupType: null,
+      popupTitle: null,
+      popupMessage: null,
       subscription: {
         _id: subscription._id,
         planId: targetPlan._id,
@@ -426,57 +561,11 @@ const loginUser = async (req, res) => {
       });
     }
 
-    if (user.isActive === false) {
-      return res.status(403).json({
-        success: false,
-        code: 'ACCOUNT_INACTIVE',
-        message: 'Your account has been deactivated by Super Admin. Please contact support.',
-      });
-    }
-
     // Reset failed login attempts counter on successful authentication
     await resetLoginEmailLimit(normalizedEmail);
 
-    // Include active subscription details in login response if present
-    let extraData = {};
-    try {
-      const activeSub = await Subscription.findOne({
-        user: user._id,
-        status: 'active',
-        endDate: { $gte: new Date() },
-      })
-        .sort({ endDate: -1 })
-        .populate('plan', 'code name duration durationDays billingCycle');
-
-      if (activeSub) {
-        const snap = extractSubscriptionPlanSnapshot(activeSub);
-        const remainingDays = Math.max(
-          0,
-          Math.ceil((new Date(activeSub.endDate) - new Date()) / (1000 * 60 * 60 * 24))
-        );
-        extraData = {
-          subscription: {
-            _id: activeSub._id,
-            planId: snap.planId,
-            planName: snap.planName,
-            code: snap.code,
-            price: Number(activeSub.price !== undefined ? activeSub.price : activeSub.amount) || 0,
-            amount: Number(activeSub.amount) || 0,
-            duration: snap.duration,
-            durationDays: snap.durationDays,
-            billingCycle: snap.billingCycle,
-            features: snap.features,
-            status: activeSub.status,
-            paymentStatus: activeSub.paymentStatus,
-            paymentMethod: activeSub.paymentMethod,
-            startDate: formatYMD(activeSub.startDate),
-            endDate: formatYMD(activeSub.endDate),
-            remainingDays,
-            ...getSubscriptionExpiryFlags(activeSub.status, remainingDays),
-          },
-        };
-      }
-    } catch (_) {}
+    // Include subscription & read-only access state in login response (even if vendor is inactive/expired)
+    const extraData = await resolveUserSubscriptionState(user, { syncUserAndExpired: false });
 
     // Send response without exposing token in body
     return sendTokenResponse(user, 200, res, 'Login successful', extraData);
@@ -817,9 +906,19 @@ const logoutUser = (req, res) => {
 // @access  Private
 const getMe = async (req, res) => {
   try {
+    const userObj =
+      typeof req.user?.toJSON === 'function' ? req.user.toJSON() : { ...req.user };
+    const subState = await resolveUserSubscriptionState(req.user, {
+      syncUserAndExpired: false,
+    });
+
     res.status(200).json({
       success: true,
-      data: req.user,
+      data: {
+        ...userObj,
+        isActive: req.user?.isActive !== false,
+        ...subState,
+      },
     });
   } catch (error) {
     res.status(500).json({
@@ -846,86 +945,7 @@ const getProfile = async (req, res) => {
       await user.save();
     }
 
-    let subscriptionData = null;
-    try {
-      const now = new Date();
-      // Auto-expire overdue active subscriptions
-      await Subscription.updateMany(
-        { user: user._id, status: 'active', endDate: { $lt: now } },
-        { status: 'expired', paymentStatus: 'pending' }
-      );
-
-      const activeSub = await Subscription.findOne({
-        user: user._id,
-        status: 'active',
-        endDate: { $gte: now },
-      })
-        .sort({ endDate: -1 })
-        .populate('plan', 'code name duration durationDays billingCycle badge description features');
-
-      if (activeSub) {
-        if (user.paymentStatus !== 'completed') {
-          user.paymentStatus = 'completed';
-          await user.save();
-        }
-        const snap = extractSubscriptionPlanSnapshot(activeSub);
-        const remainingDays = Math.max(
-          0,
-          Math.ceil((new Date(activeSub.endDate) - now) / (1000 * 60 * 60 * 24))
-        );
-        subscriptionData = {
-          planId: snap.planId,
-          planName: snap.planName,
-          code: snap.code,
-          price: Number(activeSub.price !== undefined ? activeSub.price : activeSub.amount) || 0,
-          amount: Number(activeSub.amount) || 0,
-          duration: snap.duration,
-          durationDays: snap.durationDays,
-          billingCycle: snap.billingCycle,
-          features: snap.features,
-          status: activeSub.status,
-          isActive: true,
-          isExpired: false,
-          paymentStatus: 'completed',
-          paymentMethod: activeSub.paymentMethod,
-          startDate: formatYMD(activeSub.startDate),
-          endDate: formatYMD(activeSub.endDate),
-          remainingDays,
-          ...getSubscriptionExpiryFlags(activeSub.status, remainingDays),
-        };
-      } else {
-        const latestSub = await Subscription.findOne({ user: user._id })
-          .sort({ _id: -1 })
-          .populate('plan', 'code name duration durationDays billingCycle badge description features');
-        if (latestSub) {
-          if (user.paymentStatus !== 'pending') {
-            user.paymentStatus = 'pending';
-            await user.save();
-          }
-          const snap = extractSubscriptionPlanSnapshot(latestSub);
-          subscriptionData = {
-            planId: snap.planId,
-            planName: snap.planName,
-            code: snap.code,
-            price: Number(latestSub.price !== undefined ? latestSub.price : latestSub.amount) || 0,
-            amount: Number(latestSub.amount) || 0,
-            duration: snap.duration,
-            durationDays: snap.durationDays,
-            billingCycle: snap.billingCycle,
-            features: snap.features,
-            status: 'expired',
-            isActive: false,
-            isExpired: true,
-            paymentStatus: 'pending',
-            paymentMethod: latestSub.paymentMethod,
-            startDate: formatYMD(latestSub.startDate),
-            endDate: formatYMD(latestSub.endDate),
-            remainingDays: 0,
-            ...getSubscriptionExpiryFlags('expired', 0),
-          };
-        }
-      }
-    } catch (_) {}
+    const subState = await resolveUserSubscriptionState(user, { syncUserAndExpired: true });
 
     res.status(200).json({
       success: true,
@@ -949,7 +969,12 @@ const getProfile = async (req, res) => {
         currentPlan: user.currentPlan || 'Free Plan',
         paymentStatus: user.paymentStatus || 'completed',
         isActive: user.isActive !== false,
-        subscription: subscriptionData,
+        isReadOnly: subState.isReadOnly,
+        showPopup: subState.showPopup,
+        popupType: subState.popupType,
+        popupTitle: subState.popupTitle,
+        popupMessage: subState.popupMessage,
+        subscription: subState.subscription,
         createdAt: formatDate(user.createdAt),
         updatedAt: formatDate(user.updatedAt),
       },
